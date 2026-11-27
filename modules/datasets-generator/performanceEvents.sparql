@@ -13,17 +13,19 @@ construct {
 } where {
   select ?performanceEvent_iri ?label ?contributor_iri ?performanceEvent_place ?bibliography_iri where {
     ?performanceEvent_iri a melod:PerformanceEvent .
-
-    ?performanceEvent_iri rdfs:label ?performanceEvent_name .
+    OPTIONAL { 
+      ?performanceEvent_iri rdfs:label ?existing_label .
+    }
+    bind(coalesce(?existing_label, STR(?performanceEvent_iri)) AS ?performanceEvent_name) .
     OPTIONAL {
       ?performanceEvent_iri melod:hasEventDate ?performanceEvent_date_iri .
       ?performanceEvent_date_iri schema:description ?performanceEvent_date .
     }
     OPTIONAL {
       ?performanceEvent_iri melod:hasVenue | schema:location ?performanceEvent_place .
-    }
-    OPTIONAL {
-      ?performanceEvent_place schema:name ?place_name .
+      OPTIONAL {
+        ?performanceEvent_place schema:name ?place_name .
+      }
     }
     OPTIONAL {
       ?performanceEvent_iri melod:hasContribution ?contributor_node .

@@ -35,11 +35,18 @@ const styles =
             background-color: white;
             padding-bottom: 5px;
         }
-        h2 {
+        .header-container h2 {
             text-align: center;
             color: var(--sl-color-primary-600);
             font-size: 1.5rem;
             margin: 0;
+        }
+        h2 {
+            text-align: left;
+            font-size: 1.5rem;
+            margin: 0;
+            padding-left: 1rem;
+            font-weight: normal;
         }
         sl-button::part(base) {
             --sl-color-neutral-600: var(--sl-color-primary-600);
@@ -634,10 +641,12 @@ export default class ADWLMEntityEditor extends LitElement {
         
         // Pass the full entity path
         const config = await this._getRepoConfig();
-        const workCollectionIri = this._getWorkDataCollectionIri(config);
-        const manifestationCollectionIri = this._getManifestationDataCollectionIri(config);
-        this._ensureWorkDataCollectionMembership(entity_to_edit, workCollectionIri);
-        this._ensureManifestationDataCollectionMembership(entity_to_edit, manifestationCollectionIri);
+        if (this._selected_repository_path !== 'default') {
+            const workCollectionIri = this._getWorkDataCollectionIri(config);
+            const manifestationCollectionIri = this._getManifestationDataCollectionIri(config);
+            this._ensureWorkDataCollectionMembership(entity_to_edit, workCollectionIri);
+            this._ensureManifestationDataCollectionMembership(entity_to_edit, manifestationCollectionIri);
+        }
 
         if (config && config.datasetBaseUrl) {
             try {
@@ -889,7 +898,20 @@ export default class ADWLMEntityEditor extends LitElement {
         render_root.addEventListener("shacl-form:quick-add", async (event) => {
             event.preventDefault?.();
             event.stopPropagation?.();
-            await this._showQuickAddDialog(event.detail);
+            // Remember the select (inside the form's shadow DOM) and the form the quick-add came from
+            const path = event.composedPath();
+            const sourceEditor = path[0];
+            const sourceForm = path.find(el => el instanceof Element && el.localName === "shacl-form");
+            await this._showQuickAddDialog(event.detail, sourceEditor, sourceForm);
+        });
+
+        // Quick Add entity was saved and indexed: append its index entries to the shapes of the
+        // originating form and select the new entity in the property it was created for
+        document.addEventListener("adwlm-filesystem-manager:quick-add-indexed", async (event) => {
+            const pending = this._pendingQuickAdd;
+            if (!pending || pending.entity_iri !== event.detail.entity_iri) return;
+            this._pendingQuickAdd = null;
+            await this._applyQuickAddIndex(pending, event.detail.indexContent);
         });
 
         render_root.addEventListener("click", (event) => {
@@ -993,6 +1015,8 @@ export default class ADWLMEntityEditor extends LitElement {
                         "bubbles": true,
                         "composed": true,
                     }));
+                    // Remember the saved state so that "undo" resets to it
+                    this.entity_to_edit.contents = rdf_output;
                     this._hasUnsavedChanges = false;
                 }
             }
@@ -1029,7 +1053,7 @@ export default class ADWLMEntityEditor extends LitElement {
                 // document.body.append(alert);
                 // alert.toast();
                 target.loading = false;
-                /*
+                
                 if (this._hasUnsavedChanges) {
                     // Show warning dialog
                     const dialog = document.createElement('sl-dialog');
@@ -1058,9 +1082,17 @@ export default class ADWLMEntityEditor extends LitElement {
                     });
 
                     dialog.querySelector('#continue').addEventListener('click', () => {
-                        window.dispatchEvent(new Event('refreshOwlImports'));
-                        window.dispatchEvent(new Event('owlImportsReloaded'));
-                        this._hasUnsavedChanges = false;
+                        // Get the current editor form
+                        const editor = this.renderRoot.querySelector("shacl-form");
+                    
+                        // Get the last saved state from the entity_to_edit
+                        if (this.entity_to_edit) {
+                            // Reset the form to the last saved state
+                            editor.dataset.values = editor.serialize();
+                            
+                            // Reset unsaved changes flag
+                            this._hasUnsavedChanges = false;
+                        }
                         dialog.hide();
                         setTimeout(() => dialog.remove(), 100); // Clean up dialog after animation
                     });
@@ -1070,10 +1102,17 @@ export default class ADWLMEntityEditor extends LitElement {
                     return; // Stop further processing until user decides
                 } else {
                     // No unsaved changes, reload indexes directly
-                    window.dispatchEvent(new Event('refreshOwlImports'));
-                    window.dispatchEvent(new Event('owlImportsReloaded'));
+                    // window.dispatchEvent(new Event('refreshOwlImports'));
+                    // window.dispatchEvent(new Event('owlImportsReloaded'));
+                    const editor = this.renderRoot.querySelector("shacl-form");
+                    
+                        // Get the last saved state from the entity_to_edit
+                        if (this.entity_to_edit) {
+                            // Reset the form to the last saved state
+                            editor.dataset.values = editor.serialize();
+                        }
+                    console.log("Reloaded form");
                 }
-                */
             }
 
             if (target.matches("sl-button#undo-changes")) {
@@ -1120,6 +1159,25 @@ export default class ADWLMEntityEditor extends LitElement {
         });
 
         this.addEventListener("adwlm-entity-types-dialog:entity-to-add", async (event) => {
+            let xml_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'xml-output'] fieldset pre");
+            let rdf_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'rdf-output'] fieldset pre");
+            let shacl_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'html-output'] fieldset shacl-form");
+
+            if (xml_renderer) xml_renderer.innerText = '';
+            if (rdf_renderer) rdf_renderer.innerText = '';
+            if (shacl_renderer) {
+                shacl_renderer.removeAttribute("data-values-subject");
+                shacl_renderer.removeAttribute("data-values");
+                shacl_renderer.removeAttribute("data-shapes-url");
+            }
+
+            let graph_view = document.querySelector("adwlm-graph-view");
+                    
+            if (graph_view) {
+                graph_view.entity_to_edit = null;
+            }
+            
+            
             let entity_type = event.detail;
             let entity_type_definition = this.entity_type_definitions.filter(item => item.type === entity_type)[0];
             let entity_folder_name = entity_type_definition.folder_name;
@@ -1140,6 +1198,9 @@ export default class ADWLMEntityEditor extends LitElement {
 
             // configure the editor
             this.entity_to_edit = entity_to_edit;
+            if (graph_view) {
+                graph_view.entity_to_edit = entity_to_edit;
+            }
         });
 
         document.addEventListener("adwlm-filesystem-manager:clear-entity-editor", (event) => {
@@ -1193,7 +1254,6 @@ export default class ADWLMEntityEditor extends LitElement {
                 editor.dataset.shapeSubject = "";
                 this._entity_path = null;
                 this.entity_to_edit = null;
-                this._incipit = null;
                 this._hasUnsavedChanges = false;
                 return;
             }
@@ -1221,6 +1281,7 @@ export default class ADWLMEntityEditor extends LitElement {
         this._hasUnsavedChanges = false;
         this._skipNextUpdate = false;
         this._cachedConfig = null;
+        this._pendingQuickAdd = null;
         this._incipit = null;
     }
 
@@ -1231,7 +1292,61 @@ export default class ADWLMEntityEditor extends LitElement {
         });
     }
 
-    async _showQuickAddDialog(detail) {
+    async _applyQuickAddIndex({ entity_iri, sourceEditor, sourceForm }, indexContent) {
+        if (!sourceForm?.isConnected) return;
+
+        try {
+            // toRDF() prefers editor.dataset.value over the select's value, so the new IRI
+            // ends up in the serialized values even though it is not an option yet
+            if (sourceEditor?.isConnected) {
+                sourceEditor.dataset.value = entity_iri;
+            }
+            const values = sourceForm.serialize();
+
+            // Reloading re-renders the form collapsed - restore the open/closed state once it's ready
+            const openStates = this._getCollapsibleOpenStates(sourceForm);
+            sourceForm.addEventListener("ready", () => {
+                this._restoreCollapsibleOpenStates(sourceForm, openStates);
+            }, { once: true });
+
+            const currentShapesUrl = sourceForm.dataset.shapesUrl;
+            if (currentShapesUrl) {
+                const shaclContent = await fetch(currentShapesUrl).then(res => res.text());
+                const blob = new Blob([shaclContent + '\n' + indexContent], { type: 'text/turtle' });
+                const modifiedFileUrl = URL.createObjectURL(blob);
+                sourceForm.dataset.shapesUrl = modifiedFileUrl;
+
+                if (sourceForm === this.editor && this.entity_to_edit) {
+                    this.entity_to_edit.shapesUrl = modifiedFileUrl;
+                }
+            }
+            sourceForm.dataset.values = values;
+
+            if (sourceForm === this.editor) {
+                this._hasUnsavedChanges = true;
+            }
+        } catch (error) {
+            console.error('QuickAdd: failed to apply new index to form:', error);
+        }
+    }
+
+    // Collapsibles are matched by their position in the form; values (and thus the
+    // rendered structure) are unchanged by the reload, so the order stays the same
+    _getCollapsibleOpenStates(form) {
+        const root = form.shadowRoot ?? form;
+        return Array.from(root.querySelectorAll(".collapsible"), collapsible => collapsible.open);
+    }
+
+    _restoreCollapsibleOpenStates(form, openStates) {
+        const root = form.shadowRoot ?? form;
+        root.querySelectorAll(".collapsible").forEach((collapsible, index) => {
+            if (index < openStates.length) {
+                collapsible.open = openStates[index];
+            }
+        });
+    }
+
+    async _showQuickAddDialog(detail, sourceEditor = null, sourceForm = null) {
         await Promise.all([
             customElements.whenDefined('sl-dialog'),
             customElements.whenDefined('shacl-form'),
@@ -1302,6 +1417,8 @@ export default class ADWLMEntityEditor extends LitElement {
                 shapesUrl,
                 isQuickAdd: true,
             };
+
+            this._pendingQuickAdd = { entity_iri, sourceEditor, sourceForm };
 
             this.dispatchEvent(new CustomEvent("adwlm-quick-add:entity-to-save", {
                 detail: entity_to_save,
@@ -1437,6 +1554,7 @@ export default class ADWLMEntityEditor extends LitElement {
                     datasetBaseUrl: 'https://adwmainz.pages.gitlab.rlp.net/nfdi4culture/cdmd/project_templates/mermeid-template/datasets/',
                     projectDomain: 'urn:uuid:'
                 };
+                this._selected_repository_path = 'default'
             }
             
             return this._cachedConfig;

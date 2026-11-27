@@ -320,7 +320,7 @@ melod:Item
                   sh:minCount 0 ;
                   sh:or (
                     [ rdfs:label "Paper"@en,"Papier"@de ; sh:node melod:PaperDetail ]
-                    [ rdfs:label "Other physical mediums"@en,"Andere physikalische Medien"@de ; sh:datatype xsd:string ; dash:singleLine false ]
+                    [ rdfs:label "Other physical mediums"@en,"Andere physikalische Medien"@de ; sh:datatype  rdf:HTML ; dash:singleLine false ]
                   ) ;
                   sh:path melod:hasPhysMedium
                 ] ;
@@ -880,7 +880,7 @@ melod:Relation
   sh:property   [ sh:description  "Choose Person or Institution..."@en, "Wähle Person oder Institution..."@de ;
                   sh:name         "Person/Institution"@en, "Person/Institution"@de ;
                   sh:maxCount  1 ;
-                  sh:minCount  1 ;
+                  sh:minCount  0 ;
                   sh:path      melod:hasAgent ;
                   sh:nodeKind sh:IRI ;
                   sh:or (

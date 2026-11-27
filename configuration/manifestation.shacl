@@ -125,9 +125,8 @@ melod:Manifestation
                   sh:class melod:ManifestationEntity ;
                   sh:path melod:isManifestationPartOf
                 ] ;
-  sh:property   [ sh:description "DataCollections" ;
-                  sh:name "Data Collections" ;
-                  sh:minCount 1 ;
+  sh:property   [ sh:description "DataCollections"@en, "DataCollections"@de ;
+                  sh:name "Data Collections"@en, "Data Collections"@de ;
                   sh:group melod:Relation ;
                   sh:class melod:DataCollectionEntity ;
                   sh:nodeKind sh:IRI ;
@@ -273,7 +272,7 @@ melod:PhysDesc
                   sh:minCount 0 ;
                   sh:or (
                     [ rdfs:label "Paper"@en, "Papier"@de ; sh:node melod:PaperDetail]
-                    [ rdfs:label "Other physical mediums"@en, "Andere physische Medien"@de ; sh:datatype xsd:string ; dash:singleLine false ]
+                    [ rdfs:label "Other physical mediums"@en, "Andere physische Medien"@de ; sh:datatype rdf:HTML ; dash:singleLine false ]
                   ) ;
                   sh:path melod:hasPhysMedium
                 ] ;
@@ -622,7 +621,7 @@ melod:PublicationEvent
                   sh:datatype  xsd:date
                 ] ;
   sh:property   [ sh:maxCount     1 ;
-                  sh:minCount     1 ;
+                  sh:minCount     0 ;
                   sh:description "Choose publisher (person or institution)..."@en,"Wählen Sie den Herausgeber (Person oder Institution)..."@de ;
                   sh:name         "Publisher"@en,"Herausgeber"@de ;
                   sh:path         schema:publishedBy ;
@@ -635,7 +634,7 @@ melod:PublicationEvent
                   #sh:pattern      "^https://mei-metadata.org/persons/\\d{8}" ;
                 ] ;
   sh:property   [ sh:maxCount     1 ;
-                  sh:minCount     1 ;
+                  sh:minCount     0 ;
                   sh:description "Choose publishing place..."@en,"Wähle Ort..."@de ;
                   sh:name         "Place"@en,"Ort"@de ;
                   sh:path         schema:location ;
@@ -780,7 +779,7 @@ melod:TitlePage
   sh:property   [ sh:description  "Choose person or institution..."@en,"Wähle Person oder Institution..."@de ;
                   sh:name         "Person/Institution"@en,"Person/Institution"@de ;
                   sh:maxCount  1 ;
-                  sh:minCount  1 ;
+                  sh:minCount  0 ;
                   sh:path      melod:hasAgent ;
                   sh:nodeKind sh:IRI ;
                   sh:or (
