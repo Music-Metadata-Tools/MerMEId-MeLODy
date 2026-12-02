@@ -5,6 +5,7 @@ prefix skos: <http://www.w3.org/2004/02/skos/core#>
 prefix schema: <https://schema.org/>
 prefix lrmoo: <http://iflastandards.info/ns/lrm/lrmoo/>
 prefix terms: <https://lod.academy/melod/vocab/terms#>
+prefix owl: <http://www.w3.org/2002/07/owl#>
 
 construct {
   ?work_iri a melod:WorkEntity ;
@@ -13,13 +14,14 @@ construct {
     skos:altLabel ?alternative_label ;
     skos:altLabel ?other_label ;
     skos:broader ?classification ;
+    skos:broader ?identifier ;
     skos:related ?expression_iri ;
     skos:related ?contributor_iri ;
     skos:related ?work_part_iri ;
     skos:related ?bibliography_iri ;
     skos:related ?collection_iri .
 } where {
-  select ?work_iri ?label ?classification ?uniform_label ?alternative_label ?other_label ?expression_iri ?contributor_iri ?work_part_iri ?bibliography_iri ?collection_iri where {
+  select ?work_iri ?label ?classification ?identifier ?uniform_label ?alternative_label ?other_label ?expression_iri ?contributor_iri ?work_part_iri ?bibliography_iri ?collection_iri where {
     ?work_iri a melod:Work .
     ?work_iri melod:hasTitle ?title_subj .
     ?title_subj melod:hasTitleType terms:MainTitle .
@@ -45,6 +47,12 @@ construct {
     }
     OPTIONAL {
       ?work_iri melod:hasClassification ?classification .
+    }
+    OPTIONAL {
+      ?work_iri melod:hasIdentifier ?identifier_node .
+      ?identifier_node rdfs:label ?identifier_label .
+      ?identifier_node owl:hasValue ?identifier_no .
+      bind(STR(concat(?identifier_label, ' ', ?identifier_no)) AS ?identifier) .
     }
     OPTIONAL {
       ?work_iri lrmoo:R3_is_realised_in ?expression_iri .
