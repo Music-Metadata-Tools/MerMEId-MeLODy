@@ -74,6 +74,12 @@ class ADWLMIncipitView extends LitElement {
             margin: 0;
         }
 
+        dd.pae {
+            font-family: var(--sl-font-mono);
+            font-size: var(--sl-font-size-x-small);
+            overflow-wrap: anywhere;
+        }
+
         .lang {
             color: var(--sl-color-neutral-500);
             font-size: var(--sl-font-size-x-small);
@@ -248,6 +254,10 @@ class ADWLMIncipitView extends LitElement {
                 <dd>${this._renderValues(metadata?.expressionTitles)}</dd>
                 <dt><span lang="en">Incipit text</span><span lang="de">Incipit-Text</span></dt>
                 <dd>${this._renderValues(metadata?.incipitTexts)}</dd>
+                ${metadata?.paeCode ? html`
+                    <dt><span lang="en">PAE code</span><span lang="de">PAE-Code</span></dt>
+                    <dd class="pae">${metadata.paeCode}</dd>
+                ` : ""}
             </dl>
         `;
     }
@@ -323,13 +333,13 @@ class ADWLMIncipitView extends LitElement {
                     <sl-button size="small" ?loading=${this.busy} ?disabled=${this.busy}
                         @click=${() => this.renderRoot.querySelector("input[type=file]")?.click()}>
                         <sl-icon name="upload" slot="prefix"></sl-icon>
-                        <span lang="en">Replace MEI</span><span lang="de">MEI ersetzen</span>
+                        <span lang="en">Replace file (MEI/PAE)</span><span lang="de">Datei ersetzen (MEI/PAE)</span>
                     </sl-button>
                     <sl-button size="small" ?disabled=${!this.mei} @click=${this._download}>
                         <sl-icon name="download" slot="prefix"></sl-icon>
                         <span lang="en">Download</span><span lang="de">Herunterladen</span>
                     </sl-button>
-                    <input type="file" accept=".xml,.mei,application/xml,text/xml" @change=${this._onReplaceFile}>
+                    <input type="file" accept=".xml,.mei,.txt,application/xml,text/xml,text/plain" @change=${this._onReplaceFile}>
                 </div>
             </div>
         `;

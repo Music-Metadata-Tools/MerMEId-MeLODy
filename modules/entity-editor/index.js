@@ -18,7 +18,7 @@ import {
     sanitizeIncipitFilename,
     saveIncipitFile,
     updateIncipitIndex,
-    validateIncipitMei,
+    prepareIncipitMei,
 } from "../services/incipit-service.js";
 
 const styles =
@@ -660,15 +660,18 @@ export default class ADWLMEntityEditor extends LitElement {
         await filesystemManager?.selectEntityInTree?.(path);
     }
 
-    // "Replace MEI" in the incipit file view: keeps IRI and file name, takes the metadata from the expression
+    // "Replace file" in the incipit file view: keeps IRI and file name, takes the metadata from the expression
     async _replaceIncipitFile(file) {
         const incipit = this._incipit;
         if (!incipit || !file) return;
 
         this._incipit = { ...incipit, busy: true };
         try {
-            const uploaded = await file.text();
-            validateIncipitMei(uploaded);
+            const kind = /\.txt$/i.test(file.name) ? "pae" : "mei";
+            const prepared = await prepareIncipitMei({ kind, content: await file.text() });
+            if (prepared.warning) {
+                this._toast("warning", prepared.warning);
+            }
 
             let metadata = null;
             if (incipit.iri) {
@@ -676,7 +679,7 @@ export default class ADWLMEntityEditor extends LitElement {
             }
             metadata ??= parseIncipitMetadata(incipit.mei);
 
-            const mei = applyIncipitMetadata(uploaded, incipit.iri, metadata);
+            const mei = applyIncipitMetadata(prepared.mei, incipit.iri, { ...metadata, paeCode: prepared.paeCode });
             await saveIncipitFile(this._selected_repository_path, incipit.filename, mei);
             if (incipit.iri) {
                 await updateIncipitIndex(this._selected_repository_path, [buildIncipitIndexEntry(incipit.iri, incipit.filename, mei)]);
@@ -1614,10 +1617,56 @@ export default class ADWLMEntityEditor extends LitElement {
             'Werktitel, Expression-Titel und Incipit-Text werden aus dieser Expression übernommen und in den meiHead der Datei geschrieben. Beim Speichern der Expression werden sie aktuell gehalten.'
         );
 
+        // Source: MEI file, .txt file with PAE code, or PAE code typed in
+        const ACCEPT = {
+            mei: '.xml,.mei,application/xml,text/xml',
+            paeFile: '.txt,text/plain',
+        };
+
+        const sourceGroup = document.createElement('sl-radio-group');
+        sourceGroup.label = this._t('Source', 'Quelle');
+        sourceGroup.size = 'small';
+        sourceGroup.value = 'mei';
+        sourceGroup.style.marginBottom = '1rem';
+        for (const [value, en, de] of [
+            ['mei', 'MEI file', 'MEI-Datei'],
+            ['pae-file', 'PAE file (.txt)', 'PAE-Datei (.txt)'],
+            ['pae-input', 'Enter PAE code', 'PAE-Code eingeben'],
+        ]) {
+            const radio = document.createElement('sl-radio-button');
+            radio.value = value;
+            radio.textContent = this._t(en, de);
+            sourceGroup.append(radio);
+        }
+
         const fileInput = document.createElement('input');
         fileInput.type = 'file';
-        fileInput.accept = '.xml,.mei,application/xml,text/xml';
+        fileInput.accept = ACCEPT.mei;
+        fileInput.style.display = 'block';
         fileInput.style.marginBottom = '1rem';
+
+        const paeInput = document.createElement('sl-textarea');
+        paeInput.label = this._t('PAE code', 'PAE-Code');
+        paeInput.helpText = this._t(
+            'Plaine & Easie code, one field per line or separated by \\n: @clef, @keysig, @timesig and @data. The notation is generated with Verovio.',
+            'Plaine & Easie Code, ein Feld pro Zeile oder getrennt durch \\n: @clef, @keysig, @timesig und @data. Die Notation wird mit Verovio erzeugt.'
+        );
+        paeInput.placeholder = "@clef:G-2\n@keysig:bB\n@timesig:c\n@data:''4D'BG/";
+        paeInput.rows = 5;
+        paeInput.resize = 'auto';
+        paeInput.style.marginBottom = '1rem';
+        paeInput.style.fontFamily = 'monospace';
+        paeInput.style.display = 'none';
+
+        // PAE code generated from an uploaded MEI file (read-only)
+        const paeOutput = document.createElement('sl-textarea');
+        paeOutput.label = this._t('Generated PAE code (written to incipCode)', 'Erzeugter PAE-Code (wird in incipCode geschrieben)');
+        paeOutput.readonly = true;
+        paeOutput.rows = 2;
+        paeOutput.resize = 'auto';
+        paeOutput.size = 'small';
+        paeOutput.style.marginBottom = '1rem';
+        paeOutput.style.display = 'none';
 
         const filenameInput = document.createElement('sl-input');
         filenameInput.label = this._t('File name in the incipits folder', 'Dateiname im Ordner incipits');
@@ -1633,7 +1682,7 @@ export default class ADWLMEntityEditor extends LitElement {
         const preview = document.createElement('adwlm-incipit-view');
         preview.mode = 'panel';
         preview.setAttribute('data-ui-language', this.ui_language);
-        preview.hidden = true;
+        preview.style.display = 'none';
 
         const cancelButton = document.createElement('sl-button');
         cancelButton.variant = 'neutral';
@@ -1648,32 +1697,111 @@ export default class ADWLMEntityEditor extends LitElement {
         saveButton.slot = 'footer';
 
         let mei = null;
+        // Discards results of conversions that were overtaken by a newer input
+        let processId = 0;
+
+        const resetResult = () => {
+            processId++;
+            mei = null;
+            error.textContent = '';
+            error.style.color = 'var(--sl-color-danger-600)';
+            preview.style.display = 'none';
+            paeOutput.style.display = 'none';
+            paeOutput.value = '';
+            saveButton.disabled = true;
+        };
+
+        // kind: "mei" or "pae"
+        const processSource = async (kind, content, suggestedFilename) => {
+            resetResult();
+            const id = processId;
+            try {
+                const prepared = await prepareIncipitMei({ kind, content });
+                const result = applyIncipitMetadata(prepared.mei, iri, { ...metadata, paeCode: prepared.paeCode });
+                if (id !== processId) return;
+
+                mei = result;
+                if (suggestedFilename && (!filenameInput.value || filenameInput.disabled)) {
+                    filenameInput.value = sanitizeIncipitFilename(suggestedFilename);
+                }
+                filenameInput.disabled = false;
+                if (kind === 'mei' && prepared.paeCode) {
+                    paeOutput.value = prepared.paeCode;
+                    paeOutput.style.display = '';
+                }
+                if (prepared.warning) {
+                    error.style.color = 'var(--sl-color-warning-700)';
+                    error.textContent = prepared.warning;
+                }
+                preview.mei = mei;
+                preview.filename = '';
+                preview.style.display = '';
+                saveButton.disabled = false;
+            } catch (err) {
+                if (id !== processId) return;
+                const label = kind === 'pae'
+                    ? this._t('Invalid PAE code', 'Ungültiger PAE-Code')
+                    : this._t('Invalid MEI file', 'Ungültige MEI-Datei');
+                error.textContent = `${label}: ${err.message ?? err}`;
+            }
+        };
+
+        sourceGroup.addEventListener('sl-change', () => {
+            const source = sourceGroup.value;
+            resetResult();
+            fileInput.value = '';
+            fileInput.accept = source === 'pae-file' ? ACCEPT.paeFile : ACCEPT.mei;
+            fileInput.style.display = source === 'pae-input' ? 'none' : 'block';
+            paeInput.style.display = source === 'pae-input' ? '' : 'none';
+            clearTimeout(paeTimer);
+            filenameInput.value = '';
+            clearFilenameWarning();
+            filenameInput.disabled = source !== 'pae-input';
+            if (source === 'pae-input' && paeInput.value.trim()) {
+                processSource('pae', paeInput.value, null);
+            }
+        });
 
         fileInput.addEventListener('change', async () => {
             const file = fileInput.files?.[0];
-            mei = null;
-            error.textContent = '';
-            preview.hidden = true;
-            saveButton.disabled = true;
-            if (!file) return;
-
-            try {
-                const uploaded = await file.text();
-                validateIncipitMei(uploaded);
-                mei = applyIncipitMetadata(uploaded, iri, metadata);
-                filenameInput.value = sanitizeIncipitFilename(file.name);
-                filenameInput.disabled = false;
-                preview.mei = mei;
-                preview.filename = '';
-                preview.hidden = false;
-                saveButton.disabled = false;
-            } catch (err) {
-                error.textContent = `${this._t('Invalid MEI file', 'Ungültige MEI-Datei')}: ${err.message ?? err}`;
+            if (!file) {
+                resetResult();
+                return;
             }
+            const isPae = sourceGroup.value === 'pae-file';
+            // foo.txt -> foo.xml
+            const suggestedFilename = isPae ? file.name.replace(/\.txt$/i, '') + '.xml' : file.name;
+            filenameInput.value = '';
+            processSource(isPae ? 'pae' : 'mei', await file.text(), suggestedFilename);
+        });
+
+        // Warning below the file name field when it is empty on upload
+        const clearFilenameWarning = () => {
+            filenameInput.helpText = '';
+            filenameInput.style.removeProperty('--sl-input-help-text-color');
+        };
+        filenameInput.addEventListener('sl-input', () => {
+            if (filenameInput.value.trim()) clearFilenameWarning();
+        });
+
+        let paeTimer = null;
+        paeInput.addEventListener('sl-input', () => {
+            clearTimeout(paeTimer);
+            if (!paeInput.value.trim()) {
+                resetResult();
+                return;
+            }
+            paeTimer = setTimeout(() => processSource('pae', paeInput.value, null), 400);
         });
 
         saveButton.addEventListener('click', async () => {
             if (!mei) return;
+            if (!filenameInput.value.trim()) {
+                filenameInput.helpText = this._t('Please enter a file name.', 'Bitte einen Dateinamen eingeben.');
+                filenameInput.style.setProperty('--sl-input-help-text-color', 'var(--sl-color-warning-700)');
+                filenameInput.focus();
+                return;
+            }
             saveButton.loading = true;
             try {
                 const filename = await getUniqueIncipitFilename(repositoryPath, sanitizeIncipitFilename(filenameInput.value));
@@ -1695,10 +1823,11 @@ export default class ADWLMEntityEditor extends LitElement {
             }
         });
 
-        dialog.append(intro, fileInput, filenameInput, error, preview, cancelButton, saveButton);
+        dialog.append(intro, sourceGroup, fileInput, paeInput, paeOutput, filenameInput, error, preview, cancelButton, saveButton);
         dialog.addEventListener('sl-after-hide', (event) => {
             // sl-after-hide of nested Shoelace elements bubbles up to the dialog
             if (event.target !== dialog) return;
+            clearTimeout(paeTimer);
             dialog.remove();
             closeQuickAdd();
         });
