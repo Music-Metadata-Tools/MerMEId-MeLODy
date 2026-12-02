@@ -1,13 +1,24 @@
 import { LitElement, html, css } from "https://cdn.jsdelivr.net/npm/lit/+esm";
-import { unsafeHTML } from "https://cdn.jsdelivr.net/npm/lit/directives/unsafe-html.js/+esm";
 import "./entity-types-dialog/index.js";
+import "../incipit-view/index.js";
 import { filesystemService } from "../services/filesystem-service.js";
 import {
     INCIPITS_FOLDER,
     INCIPITS_INDEX,
+    INCIPIT_ENTITY_TYPE,
+    applyIncipitMetadata,
+    buildIncipitIndexEntry,
+    extractIncipitMetadataFromExpression,
+    findLinkingExpression,
     getIncipitFilename,
+    getIncipitMetadataFromLinkingExpression,
+    getUniqueIncipitFilename,
+    parseIncipitMetadata,
     readIncipitFile,
-    renderMei,
+    sanitizeIncipitFilename,
+    saveIncipitFile,
+    updateIncipitIndex,
+    validateIncipitMei,
 } from "../services/incipit-service.js";
 
 const styles =
@@ -182,25 +193,12 @@ const styles =
             max-height: none;
         }
 
-        shacl-form[hidden] {
+        .form-container.incipit shacl-form {
             display: none;
         }
 
-        .incipit-view {
+        adwlm-incipit-view[mode="editor"] {
             padding: 1rem;
-            background-color: white;
-        }
-
-        .incipit-filename {
-            font-family: monospace;
-            font-size: 0.8rem;
-            color: var(--sl-color-neutral-600);
-            margin-bottom: 0.5rem;
-        }
-
-        .incipit-score svg {
-            width: 100%;
-            height: auto;
         }
 
         .incipit-error {
@@ -443,7 +441,7 @@ export default class ADWLMEntityEditor extends LitElement {
     // to the file name via skos:prefLabel in indexes/incipits.ttl and rendered with Verovio.
     async _openIncipitPanel(subject) {
         this._sidePanelEntity = null;
-        this._sidePanelIncipit = { subject, filename: null, svg: null, error: null };
+        this._sidePanelIncipit = { subject, filename: null, mei: null, error: null };
         this._sidePanelOpen = true;
 
         try {
@@ -451,14 +449,11 @@ export default class ADWLMEntityEditor extends LitElement {
             if (!filename) {
                 throw new Error(`No file name found for ${subject} in ${INCIPITS_INDEX}`);
             }
-            this._sidePanelIncipit = { ...this._sidePanelIncipit, filename };
-
             const mei = await readIncipitFile(this._selected_repository_path, filename);
-            const svg = await renderMei(mei);
 
             // Ignore the result if another entity was opened in the meantime
             if (this._sidePanelIncipit?.subject !== subject) return;
-            this._sidePanelIncipit = { ...this._sidePanelIncipit, svg };
+            this._sidePanelIncipit = { ...this._sidePanelIncipit, filename, mei };
         } catch (err) {
             console.error("Incipit load error:", err);
             if (this._sidePanelIncipit?.subject !== subject) return;
@@ -551,6 +546,15 @@ export default class ADWLMEntityEditor extends LitElement {
         this._closeSidePanel();
     }
 
+    async _openIncipitInEditor() {
+        const filename = this._sidePanelIncipit?.filename;
+        if (!filename) return;
+
+        this._closeSidePanel();
+        const filesystemManager = document.querySelector("adwlm-filesystem-manager");
+        await filesystemManager?.selectEntityInTree?.(`${INCIPITS_FOLDER}/${filename}`);
+    }
+
     _detectEntityType(path) {
         for (const def of this.entity_type_definitions) {
             if (path.startsWith(def.folder_name)) {
@@ -594,8 +598,31 @@ export default class ADWLMEntityEditor extends LitElement {
         });
     }
 
-    // Incipits are MEI files without SHACL shapes, so instead of the form the file name
-    // and the notation rendered with Verovio are shown.
+    // Switches the renderer section between incipits and RDF entities: incipits get the incipit
+    // view in the preview tab instead of the SHACL preview, and the RDF tab is disabled.
+    _setRendererIncipitMode(incipit) {
+        const tabGroup = document.querySelector("section#renderer sl-tab-group");
+        const rdfTab = tabGroup?.querySelector("sl-tab[panel='rdf-output']");
+        const shaclPreview = document.querySelector("section#renderer sl-tab-panel[name='html-output'] shacl-form");
+        const incipitPreview = document.querySelector("section#renderer adwlm-incipit-view#incipit-preview");
+
+        if (incipitPreview) {
+            incipitPreview.hidden = !incipit;
+            incipitPreview.mei = incipit?.mei ?? "";
+            incipitPreview.filename = incipit?.filename ?? "";
+            incipitPreview.iri = incipit?.iri ?? "";
+        }
+        if (shaclPreview) {
+            shaclPreview.hidden = Boolean(incipit);
+        }
+        if (rdfTab) {
+            rdfTab.disabled = Boolean(incipit);
+            if (incipit && rdfTab.active) {
+                tabGroup.show("html-output");
+            }
+        }
+    }
+
     async _loadIncipit(entity_to_edit) {
         let editor = this.renderRoot.querySelector("shacl-form");
         let shacl_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'html-output'] fieldset shacl-form");
@@ -612,17 +639,91 @@ export default class ADWLMEntityEditor extends LitElement {
 
         const path = entity_to_edit.path;
         const filename = path.slice(path.lastIndexOf("/") + 1);
-        this._incipit = { path, filename, svg: null, error: null };
+        const iri = entity_to_edit.entity_iri ?? null;
+        this._incipit = { path, filename, iri, mei: entity_to_edit.contents, linkedExpression: undefined, busy: false };
+        this._setRendererIncipitMode(this._incipit);
 
+        let linkedExpression = null;
         try {
-            const svg = await renderMei(entity_to_edit.contents);
-            if (this._incipit?.path !== path) return;
-            this._incipit = { ...this._incipit, svg };
+            linkedExpression = await findLinkingExpression(this._selected_repository_path, iri);
         } catch (err) {
-            console.error("Incipit render error:", err);
-            if (this._incipit?.path !== path) return;
-            this._incipit = { ...this._incipit, error: err.message ?? String(err) };
+            console.error("Incipit: linking expression lookup failed:", err);
         }
+        if (this._incipit?.path !== path) return;
+        this._incipit = { ...this._incipit, linkedExpression };
+    }
+
+    async _openLinkedExpression() {
+        const path = this._incipit?.linkedExpression?.path;
+        if (!path) return;
+        const filesystemManager = document.querySelector("adwlm-filesystem-manager");
+        await filesystemManager?.selectEntityInTree?.(path);
+    }
+
+    // "Replace MEI" in the incipit file view: keeps IRI and file name, takes the metadata from the expression
+    async _replaceIncipitFile(file) {
+        const incipit = this._incipit;
+        if (!incipit || !file) return;
+
+        this._incipit = { ...incipit, busy: true };
+        try {
+            const uploaded = await file.text();
+            validateIncipitMei(uploaded);
+
+            let metadata = null;
+            if (incipit.iri) {
+                metadata = await getIncipitMetadataFromLinkingExpression(this._selected_repository_path, incipit.iri);
+            }
+            metadata ??= parseIncipitMetadata(incipit.mei);
+
+            const mei = applyIncipitMetadata(uploaded, incipit.iri, metadata);
+            await saveIncipitFile(this._selected_repository_path, incipit.filename, mei);
+            if (incipit.iri) {
+                await updateIncipitIndex(this._selected_repository_path, [buildIncipitIndexEntry(incipit.iri, incipit.filename, mei)]);
+            }
+
+            if (this._incipit?.path !== incipit.path) return;
+            this._incipit = { ...this._incipit, mei, busy: false };
+            this.entity_to_edit.contents = mei;
+            this._setRendererIncipitMode(this._incipit);
+
+            const xml_renderer = document.querySelector("section#renderer sl-tab-panel[name='xml-output'] fieldset pre");
+            if (xml_renderer) xml_renderer.innerText = mei;
+
+            this._notifyIncipitFilesChanged();
+            this._toast("success", `${this._t("MEI file replaced", "MEI-Datei ersetzt")}: ${incipit.filename}`);
+        } catch (err) {
+            console.error("Incipit replace failed:", err);
+            if (this._incipit?.path === incipit.path) {
+                this._incipit = { ...this._incipit, busy: false };
+            }
+            this._toast("danger", `${this._t("MEI file could not be replaced", "MEI-Datei konnte nicht ersetzt werden")}: ${err.message ?? err}`);
+        }
+    }
+
+    // Lets the filesystem manager refresh the incipits folder, the staged files and the indexes
+    _notifyIncipitFilesChanged() {
+        document.dispatchEvent(new CustomEvent("adwlm-entity-editor:incipit-files-changed", {
+            bubbles: true,
+            composed: true,
+        }));
+    }
+
+    _t(en, de) {
+        return this.ui_language === "de" ? de : en;
+    }
+
+    _toast(variant, message) {
+        const alert = document.createElement("sl-alert");
+        alert.variant = variant;
+        alert.closable = true;
+        alert.duration = 6000;
+        const icon = document.createElement("sl-icon");
+        icon.slot = "icon";
+        icon.name = variant === "success" ? "check2-circle" : "exclamation-triangle";
+        alert.append(icon, document.createTextNode(message));
+        document.body.append(alert);
+        alert.toast();
     }
 
     // Add new helper method to handle entity loading
@@ -632,6 +733,7 @@ export default class ADWLMEntityEditor extends LitElement {
             return;
         }
         this._incipit = null;
+        this._setRendererIncipitMode(null);
 
         let editor = this.renderRoot.querySelector("shacl-form");
         let shacl_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'html-output'] fieldset shacl-form");
@@ -786,10 +888,20 @@ export default class ADWLMEntityEditor extends LitElement {
                                 </div>
                             ` : ''}
                         </div>
-                        <div class="form-container">
-                            <shacl-form ?hidden=${this._incipit} lang=${this.ui_language} data-shapes-url="" data-values-subject="" data-shape-subject="" data-collapse="close"></shacl-form>
+                        <div class="form-container ${this._incipit ? 'incipit' : ''}">
+                            <shacl-form lang=${this.ui_language} data-shapes-url="" data-values-subject="" data-shape-subject="" data-collapse="close"></shacl-form>
                             ${this._incipit ? html`
-                                <div class="incipit-view">${this._renderIncipit(this._incipit)}</div>
+                                <adwlm-incipit-view
+                                    mode="editor"
+                                    data-ui-language=${this.ui_language}
+                                    .mei=${this._incipit.mei}
+                                    .filename=${this._incipit.filename}
+                                    .iri=${this._incipit.iri}
+                                    .linkedExpression=${this._incipit.linkedExpression}
+                                    .busy=${this._incipit.busy}
+                                    @adwlm-incipit-view:open-expression=${this._openLinkedExpression}
+                                    @adwlm-incipit-view:replace=${(event) => this._replaceIncipitFile(event.detail.file)}>
+                                </adwlm-incipit-view>
                             ` : ''}
                         </div>
                     </div>
@@ -811,12 +923,12 @@ export default class ADWLMEntityEditor extends LitElement {
                         </span>
 
                         <div style="display:flex; gap:0.3rem;">
-                            ${this._sidePanelIncipit ? '' : html`
-                                <sl-button size="small" @click=${this._openInEditor}>
-                                    <span lang="en">Edit</span>
-                                    <span lang="de">Bearbeiten</span>
-                                </sl-button>
-                            `}
+                            <sl-button size="small"
+                                ?disabled=${this._sidePanelIncipit && !this._sidePanelIncipit.filename}
+                                @click=${this._sidePanelIncipit ? this._openIncipitInEditor : this._openInEditor}>
+                                <span lang="en">Edit</span>
+                                <span lang="de">Bearbeiten</span>
+                            </sl-button>
 
                             <sl-button size="small" @click=${this._closeSidePanel}>
                                 ✕
@@ -834,7 +946,7 @@ export default class ADWLMEntityEditor extends LitElement {
                                 data-view>
                             </shacl-form>
                         ` : ''}
-                        ${this._sidePanelIncipit ? this._renderIncipit(this._sidePanelIncipit) : ''}
+                        ${this._sidePanelIncipit ? this._renderSidePanelIncipit(this._sidePanelIncipit) : ''}
                     </div>
 
                 </div>
@@ -845,14 +957,17 @@ export default class ADWLMEntityEditor extends LitElement {
         `;
     }
 
-    _renderIncipit(incipit) {
+    _renderSidePanelIncipit(incipit) {
+        if (incipit.error) return html`<div class="incipit-error">${incipit.error}</div>`;
+        if (!incipit.mei) return html`<sl-spinner></sl-spinner>`;
         return html`
-            ${incipit.filename ? html`<div class="incipit-filename">${incipit.filename}</div>` : ''}
-            ${incipit.error
-                ? html`<div class="incipit-error">${incipit.error}</div>`
-                : incipit.svg
-                    ? html`<div class="incipit-score">${unsafeHTML(incipit.svg)}</div>`
-                    : html`<sl-spinner></sl-spinner>`}
+            <adwlm-incipit-view
+                mode="panel"
+                data-ui-language=${this.ui_language}
+                .mei=${incipit.mei}
+                .filename=${incipit.filename}
+                .iri=${incipit.subject}>
+            </adwlm-incipit-view>
         `;
     }
 
@@ -902,6 +1017,11 @@ export default class ADWLMEntityEditor extends LitElement {
             const path = event.composedPath();
             const sourceEditor = path[0];
             const sourceForm = path.find(el => el instanceof Element && el.localName === "shacl-form");
+            // Incipits are MEI files, so "+" at "Incipit in MEI" uploads a file instead of opening a form
+            if (event.detail?.classIri === INCIPIT_ENTITY_TYPE) {
+                await this._showIncipitUploadDialog(sourceEditor, sourceForm);
+                return;
+            }
             await this._showQuickAddDialog(event.detail, sourceEditor, sourceForm);
         });
 
@@ -1230,6 +1350,7 @@ export default class ADWLMEntityEditor extends LitElement {
             this._entity_path = null;
             this.entity_to_edit = null;
             this._incipit = null;
+            this._setRendererIncipitMode(null);
 
             // Reset unsaved changes state when deleting file
             this._hasUnsavedChanges = false;
@@ -1434,6 +1555,153 @@ export default class ADWLMEntityEditor extends LitElement {
             dialog.remove();
             document.dispatchEvent(new CustomEvent('shacl-form:quick-add-closed'));
         }, { once: true });
+        document.body.append(dialog);
+        dialog.show();
+    }
+
+    // Reads the metadata the new incipit gets from the form it is linked in
+    async _getIncipitMetadataFromForm(iri, sourceEditor, sourceForm) {
+        const empty = { workTitles: [], expressionTitles: [], incipitTexts: [] };
+        if (!sourceForm) return empty;
+
+        const hadValue = sourceEditor && "value" in sourceEditor.dataset;
+        const previousValue = sourceEditor?.dataset.value;
+        let turtle = "";
+        try {
+            if (sourceEditor) sourceEditor.dataset.value = iri;
+            turtle = sourceForm.serialize();
+        } finally {
+            if (sourceEditor) {
+                if (hadValue) sourceEditor.dataset.value = previousValue;
+                else delete sourceEditor.dataset.value;
+            }
+        }
+
+        const expressionIri = sourceForm.dataset.valuesSubject || this.entity_to_edit?.entity_iri;
+        const metadata = await extractIncipitMetadataFromExpression(turtle, expressionIri, this._selected_repository_path);
+        return metadata.get(iri) ?? empty;
+    }
+
+    // Upload of an MEI incipit from the "+" button at "Incipit in MEI" in an expression.
+    async _showIncipitUploadDialog(sourceEditor = null, sourceForm = null) {
+        await customElements.whenDefined('sl-dialog');
+
+        const closeQuickAdd = () => document.dispatchEvent(new CustomEvent('shacl-form:quick-add-closed'));
+        const repositoryPath = this._selected_repository_path;
+
+        let iri, metadata;
+        try {
+            const config = await this._getRepoConfig().catch(() => null);
+            const domain = config?.projectDomain ?? 'urn:uuid:';
+            const idPrefix = config?.IDprefix?.[INCIPITS_FOLDER] || '';
+            iri = `${domain}${INCIPITS_FOLDER}/${idPrefix}${this._generate_entity_id()}`;
+            metadata = await this._getIncipitMetadataFromForm(iri, sourceEditor, sourceForm);
+        } catch (err) {
+            console.error('Incipit upload: metadata could not be read from the expression:', err);
+            this._toast('danger', `${this._t('Incipit upload failed', 'Incipit-Upload fehlgeschlagen')}: ${err.message ?? err}`);
+            closeQuickAdd();
+            return;
+        }
+
+        const dialog = document.createElement('sl-dialog');
+        dialog.label = this._t('Upload incipit (MEI)', 'Incipit hochladen (MEI)');
+        dialog.style.setProperty('--width', '60vw');
+
+        const intro = document.createElement('p');
+        intro.style.marginTop = '0';
+        intro.textContent = this._t(
+            'The work title, expression title and incipit text are taken from this expression and written into the meiHead of the file. They are kept up to date when the expression is saved.',
+            'Werktitel, Expression-Titel und Incipit-Text werden aus dieser Expression übernommen und in den meiHead der Datei geschrieben. Beim Speichern der Expression werden sie aktuell gehalten.'
+        );
+
+        const fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = '.xml,.mei,application/xml,text/xml';
+        fileInput.style.marginBottom = '1rem';
+
+        const filenameInput = document.createElement('sl-input');
+        filenameInput.label = this._t('File name in the incipits folder', 'Dateiname im Ordner incipits');
+        filenameInput.size = 'small';
+        filenameInput.disabled = true;
+        filenameInput.style.marginBottom = '1rem';
+
+        const error = document.createElement('div');
+        error.className = 'incipit-error';
+        error.style.color = 'var(--sl-color-danger-600)';
+        error.style.marginBottom = '1rem';
+
+        const preview = document.createElement('adwlm-incipit-view');
+        preview.mode = 'panel';
+        preview.setAttribute('data-ui-language', this.ui_language);
+        preview.hidden = true;
+
+        const cancelButton = document.createElement('sl-button');
+        cancelButton.variant = 'neutral';
+        cancelButton.textContent = this._t('Cancel', 'Abbrechen');
+        cancelButton.slot = 'footer';
+        cancelButton.addEventListener('click', () => dialog.hide());
+
+        const saveButton = document.createElement('sl-button');
+        saveButton.variant = 'primary';
+        saveButton.disabled = true;
+        saveButton.textContent = this._t('Upload', 'Hochladen');
+        saveButton.slot = 'footer';
+
+        let mei = null;
+
+        fileInput.addEventListener('change', async () => {
+            const file = fileInput.files?.[0];
+            mei = null;
+            error.textContent = '';
+            preview.hidden = true;
+            saveButton.disabled = true;
+            if (!file) return;
+
+            try {
+                const uploaded = await file.text();
+                validateIncipitMei(uploaded);
+                mei = applyIncipitMetadata(uploaded, iri, metadata);
+                filenameInput.value = sanitizeIncipitFilename(file.name);
+                filenameInput.disabled = false;
+                preview.mei = mei;
+                preview.filename = '';
+                preview.hidden = false;
+                saveButton.disabled = false;
+            } catch (err) {
+                error.textContent = `${this._t('Invalid MEI file', 'Ungültige MEI-Datei')}: ${err.message ?? err}`;
+            }
+        });
+
+        saveButton.addEventListener('click', async () => {
+            if (!mei) return;
+            saveButton.loading = true;
+            try {
+                const filename = await getUniqueIncipitFilename(repositoryPath, sanitizeIncipitFilename(filenameInput.value));
+                await saveIncipitFile(repositoryPath, filename, mei);
+                const indexEntry = buildIncipitIndexEntry(iri, filename, mei);
+                await updateIncipitIndex(repositoryPath, [indexEntry]);
+
+                // Offer the new incipit in the form and select it in the field it was uploaded for
+                await this._applyQuickAddIndex({ entity_iri: iri, sourceEditor, sourceForm }, indexEntry);
+
+                this._notifyIncipitFilesChanged();
+                this._toast('success', `${this._t('Incipit uploaded', 'Incipit hochgeladen')}: ${INCIPITS_FOLDER}/${filename}`);
+                dialog.hide();
+            } catch (err) {
+                console.error('Incipit upload failed:', err);
+                error.textContent = `${this._t('Upload failed', 'Upload fehlgeschlagen')}: ${err.message ?? err}`;
+            } finally {
+                saveButton.loading = false;
+            }
+        });
+
+        dialog.append(intro, fileInput, filenameInput, error, preview, cancelButton, saveButton);
+        dialog.addEventListener('sl-after-hide', (event) => {
+            // sl-after-hide of nested Shoelace elements bubbles up to the dialog
+            if (event.target !== dialog) return;
+            dialog.remove();
+            closeQuickAdd();
+        });
         document.body.append(dialog);
         dialog.show();
     }

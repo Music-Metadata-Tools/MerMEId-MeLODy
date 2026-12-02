@@ -397,7 +397,10 @@ function applyEntityTypeDefinitions(entity_type_definitions) {
     }
 
     // Expose the same entity types as used by the "New" dialog (for QuickAdd allowlisting)
-    globalThis.__MERMEID_ENTITY_TYPE_ALLOWLIST__ = editor_configuration.entity_type_definitions.map(d => d.type);
+    globalThis.__MERMEID_ENTITY_TYPE_ALLOWLIST__ = [
+        ...editor_configuration.entity_type_definitions.map(d => d.type),
+        INCIPIT_ENTITY_TYPE,
+    ];
 }
 
 function syncLanguageToComponents(language) {
@@ -406,6 +409,7 @@ function syncLanguageToComponents(language) {
         "adwlm-filesystem-manager",
         "adwlm-graph-view",
         "adwlm-entity-editor",
+        "adwlm-incipit-view#incipit-preview",
     ];
 
     componentSelectors.forEach((selector) => {
@@ -509,7 +513,7 @@ document.addEventListener("adwlm-filesystem-manager:entity-to-edit", async (even
     let xml_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'xml-output'] fieldset pre");
     let rdf_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'rdf-output'] fieldset pre");
 
-    // Incipits are MEI files, not RDF: show the MEI in the XML tab and let the entity editor render the notation
+    // Incipits are MEI files, not RDF: show the MEI in the XML tab, metadata in entity editor and notation in preview.
     if (isIncipitFilePath(entity_to_edit.path)) {
         if (rdf_renderer) rdf_renderer.innerText = "";
         if (xml_renderer) xml_renderer.innerText = file_contents;

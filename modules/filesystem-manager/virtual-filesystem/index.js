@@ -6,6 +6,7 @@ import { createProvider, ensureDir, pushViaApi, mapWithConcurrency } from "../ap
 import FSADirectoryFilesystem from "./fsa-directory-filesystem.js";
 import OPFSDirectoryFilesystem from "./opfs-directory-filesystem.js";
 import LocalRepositoryStore from "./local-repository-store.js";
+import { isTrackedFilePath } from "../../services/tracked-files.js";
 await init_oxigraph();
 
 export default class ADWLMVirtualFilesystem {
@@ -598,7 +599,7 @@ export default class ADWLMVirtualFilesystem {
         const dir = this._get_dir_for_repository(repository_path);
 
         // Also called with bare directory names, which are not tracked in .dirty.json.
-        const is_tracked_path = file_relative_path.includes("/") && file_relative_path.endsWith(".ttl");
+        const is_tracked_path = isTrackedFilePath(file_relative_path);
         let dirty = {};
 
         if (is_tracked_path) {
@@ -1086,10 +1087,10 @@ export default class ADWLMVirtualFilesystem {
         // filesystem-manager/index.js also mixes bare directory names in
         // (folder checkboxes) - those have no content, keep only real files.
         let directory_paths = paths_to_push.filter(path =>
-            !path.endsWith("-deleted") && !(path.includes("/") && path.endsWith(".ttl"))
+            !path.endsWith("-deleted") && !isTrackedFilePath(path)
         );
         let changed_paths = paths_to_push.filter(path =>
-            !path.endsWith("-deleted") && path.includes("/") && path.endsWith(".ttl")
+            !path.endsWith("-deleted") && isTrackedFilePath(path)
         );
 
         return { changed_paths, deleted_paths, directory_paths };
@@ -1805,7 +1806,7 @@ export default class ADWLMVirtualFilesystem {
         const fs = this._get_fs_for_repository(repository_path);
         const dir = this._get_dir_for_repository(repository_path);
         let plain_path = file_relative_path.replace(/-deleted$/, "");
-        if (!plain_path.includes("/") || !plain_path.endsWith(".ttl")) {
+        if (!isTrackedFilePath(plain_path)) {
             return true;
         }
 
