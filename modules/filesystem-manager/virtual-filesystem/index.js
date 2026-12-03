@@ -734,7 +734,9 @@ export default class ADWLMVirtualFilesystem {
         if (branch !== "main") {
             return `Only possible on branch main (current: ${branch}).`;
         }
-        if ((await this.list_staged_files(repository_path)).length > 0) {
+        // Indexes are not shared (hidden in the staging list); the pipeline rewrites them and the pull overwrites them.
+        const staged = (await this.list_staged_files(repository_path)).filter(path => !path.startsWith("indexes/"));
+        if (staged.length > 0) {
             return "Share your local changes first.";
         }
         return null;
