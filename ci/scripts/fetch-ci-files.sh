@@ -1,5 +1,6 @@
 #!/bin/sh
-# Downloads the CI scripts and SPARQL queries of the editor into <dir> (queries in <dir>/queries).
+# Downloads the CI scripts, the incipit index script and the SPARQL queries of the editor into <dir>
+# (queries in <dir>/queries).
 # Usage: fetch-ci-files.sh <dir>   (source: $EDITOR_REPO_URL/$EDITOR_REPO_REF, default editor on GitHub, main)
 set -eu
 
@@ -13,6 +14,9 @@ for script_name in datasets-generator.sh change-project-domain.sh apply-project-
   echo "fetching $script_name (ref: $ref)"
   curl --fail --silent --show-error --output "$dir/$script_name" "$base_url/ci/scripts/$script_name"
 done
+
+echo "fetching incipits.py (ref: $ref)"
+curl --fail --silent --show-error --output "$dir/incipits.py" "$base_url/modules/datasets-generator/incipits.py"
 
 for query_name in persons institutions places venues events performanceEvents instrumentations works expressions manifestations items bibliography letters dataCatalogs dataCollections; do
   echo "fetching $query_name.sparql (ref: $ref)"

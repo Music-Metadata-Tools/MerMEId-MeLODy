@@ -1,5 +1,6 @@
 #!/bin/sh
-# Replaces the IRI prefix <old_domain> with <new_domain> in all entity and index files (<dir>/*/*.ttl).
+# Replaces the IRI prefix <old_domain> with <new_domain> in all entity and index files (<dir>/*/*.ttl)
+# and in attribute values of the incipit MEI files (<dir>/incipits/*.xml|*.mei, e.g. score/@sameas).
 # Usage: change-project-domain.sh <old_domain> <new_domain> [dir]
 # Domains are normalized like getProjectDomain() in the editor (modules/services/project-domain.js).
 # POSIX sh, works with BusyBox (alpine).
@@ -37,8 +38,12 @@ if [ "$old_domain" = "$new_domain" ]; then
 fi
 
 # Escape for a basic regex and for the replacement part of sed.
-old_pattern=$(printf '%s' "<$old_domain" | sed 's/[].[\*^$]/\\&/g')
-new_replacement=$(printf '%s' "<$new_domain" | sed 's/[&]/\\&/g')
+escape_pattern() { printf '%s' "$1" | sed 's/[].[\*^$]/\\&/g'; }
+escape_replacement() { printf '%s' "$1" | sed 's/[&]/\\&/g'; }
+old_pattern=$(escape_pattern "<$old_domain")
+new_replacement=$(escape_replacement "<$new_domain")
+old_attribute_pattern=$(escape_pattern "=\"$old_domain")
+new_attribute_replacement=$(escape_replacement "=\"$new_domain")
 
 cd "$dir"
 file_list=$(mktemp)
@@ -53,3 +58,15 @@ echo "Replacing <$old_domain with <$new_domain in $count file(s)."
 while IFS= read -r file; do
     sed -i "s|$old_pattern|$new_replacement|g" "$file"
 done < "$file_list"
+
+if [ -d incipits ]; then
+    find ./incipits -mindepth 1 -maxdepth 1 -type f \( -name '*.xml' -o -name '*.mei' \) \
+        -exec grep -lF -e "=\"$old_domain" {} + > "$file_list" || true
+
+    count=$(wc -l < "$file_list" | tr -d ' ')
+    echo "Replacing =\"$old_domain with =\"$new_domain in $count incipit file(s)."
+
+    while IFS= read -r file; do
+        sed -i "s|$old_attribute_pattern|$new_attribute_replacement|g" "$file"
+    done < "$file_list"
+fi
