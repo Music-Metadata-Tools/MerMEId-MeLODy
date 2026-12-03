@@ -65,7 +65,6 @@ melod:InstrumentationDetail
                   sh:or (
                     [ sh:class melod:Instrument ; rdfs:label "MerMEId Instruments Vocabulary" ; sh:nodeKind sh:IRI ]
                     [ sh:class skos:Concept ; rdfs:label "MIMO Thesaurus of musical instrument names" ; sh:nodeKind sh:IRI ]
-                    [ rdfs:label "Custom instrument" ; sh:datatype xsd:string ]
                   ) ;
                   sh:path         mus:U2_foresees_use_of_medium_of_performance
                 ] ;
