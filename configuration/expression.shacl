@@ -627,6 +627,7 @@ melod:MusicIncipit
 
 melod:Event
   a sh:NodeShape, rdfs:Class ;
+  rdfs:label      "Event (without IRI)"@en, "Ereignis (ohne IRI)"@de ;
   sh:property   [ sh:description "Name of the Event" ;
                   sh:name "Name" ;
                   sh:minCount 0 ;
@@ -662,6 +663,7 @@ melod:Event
 
   melod:PerformanceEvent
   a sh:NodeShape, rdfs:Class ;
+  rdfs:label      "Performance Event (without IRI)"@en, "Aufführung (ohne IRI)"@de ;
   sh:property   [ sh:description "Name of the Performance Event" ;
                   sh:name "Name" ;
                   sh:minCount 1 ;
