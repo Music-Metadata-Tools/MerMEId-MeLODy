@@ -1,6 +1,5 @@
 import { LitElement, html, css, svg, nothing } from "https://cdn.jsdelivr.net/npm/lit/+esm";
 import { indexStoreService } from "../services/index-store-service.js";
-import { iriToEntityPath } from "../services/project-domain.js";
 
 // Entity type, display colour mapping
 const TYPE_COLORS = {
@@ -18,6 +17,7 @@ const TYPE_COLORS = {
   PerformanceEvent: "#F44336",
   Bibliography: "#3F51B5",
   DataCollection: "#2dc7d8",
+  Incipit: "#4c224f",
 };
 
 // Edge colour by relation direction
@@ -698,11 +698,10 @@ class ADWLMGraphView extends LitElement {
   }
 
   _onNodeClick(node) {
-    const relativePath = iriToEntityPath(node.subject);
-    if (!relativePath) return;
+    if (!node.subject) return;
     document.dispatchEvent(
       new CustomEvent("adwlm-graph-view:preview-entity", {
-        detail: { relativePath, subject: node.subject },
+        detail: { iri: node.subject },
         bubbles: true,
       })
     );

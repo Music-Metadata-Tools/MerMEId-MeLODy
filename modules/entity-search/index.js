@@ -2,6 +2,7 @@ import { LitElement, html, css } from "https://cdn.jsdelivr.net/npm/lit/+esm";
 import { filesystemService } from "../services/filesystem-service.js";
 import { indexStoreService, INDEXES } from "../services/index-store-service.js";
 import { iriToEntityPath } from "../services/project-domain.js";
+import { INCIPITS_FOLDER, getIncipitFilename } from "../services/incipit-service.js";
 
 const ALL_FILTER_VALUE = "all";
 
@@ -330,7 +331,14 @@ class ADWLMEntitySearch extends LitElement {
     const subject = entry.subject;
     const rel = iriToEntityPath(subject);
     if (!rel) return;
-    const filename = `${rel}.ttl`;
+    let filename = `${rel}.ttl`;
+
+    // Incipits are MEI files, whose file name is the skos:prefLabel in indexes/incipits.ttl
+    if (rel.startsWith(`${INCIPITS_FOLDER}/`)) {
+      const incipitFilename = await getIncipitFilename(this._selected_repository_path, subject);
+      if (!incipitFilename) return;
+      filename = `${INCIPITS_FOLDER}/${incipitFilename}`;
+    }
 
     const filesystemManager = document.querySelector("adwlm-filesystem-manager");
     if (filesystemManager?.selectEntityInTree) {
@@ -353,6 +361,7 @@ class ADWLMEntitySearch extends LitElement {
     this._filtered = [];
     this._query = "";
     this._loading = true;
+    this._typeFilter = ALL_FILTER_VALUE;
     // Delegate to the shared service; _buildEntries is called via adwlm-index-store:loaded
     await indexStoreService.reloadIndexes(this._selected_repository_path);
   }

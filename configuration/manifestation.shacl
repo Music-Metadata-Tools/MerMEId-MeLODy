@@ -125,8 +125,8 @@ melod:Manifestation
                   sh:class melod:ManifestationEntity ;
                   sh:path melod:isManifestationPartOf
                 ] ;
-  sh:property   [ sh:description "DataCollections" ;
-                  sh:name "Data Collections" ;
+  sh:property   [ sh:description "DataCollections"@en, "DataCollections"@de ;
+                  sh:name "Data Collections"@en, "Data Collections"@de ;
                   sh:group melod:Relation ;
                   sh:class melod:DataCollectionEntity ;
                   sh:nodeKind sh:IRI ;
@@ -272,7 +272,7 @@ melod:PhysDesc
                   sh:minCount 0 ;
                   sh:or (
                     [ rdfs:label "Paper"@en, "Papier"@de ; sh:node melod:PaperDetail]
-                    [ rdfs:label "Other physical mediums"@en, "Andere physische Medien"@de ; sh:datatype xsd:string ; dash:singleLine false ]
+                    [ rdfs:label "Other physical mediums"@en, "Andere physische Medien"@de ; sh:datatype rdf:HTML ; dash:singleLine false ]
                   ) ;
                   sh:path melod:hasPhysMedium
                 ] ;

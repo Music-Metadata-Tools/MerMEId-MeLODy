@@ -13,6 +13,7 @@ import { ExpressionConverter } from '../modules/rdf-xml-converter/converters/exp
 import { ManifestationConverter } from '../modules/rdf-xml-converter/converters/manifestation.js';
 import { ItemConverter } from '../modules/rdf-xml-converter/converters/item.js';
 import { LetterConverter } from '../modules/rdf-xml-converter/converters/letter.js';
+import { isIncipitFilePath, getIncipitIri, INCIPIT_ENTITY_TYPE } from '../modules/services/incipit-service.js';
 
 
 
@@ -395,7 +396,10 @@ function applyEntityTypeDefinitions(entity_type_definitions) {
     }
 
     // Expose the same entity types as used by the "New" dialog (for QuickAdd allowlisting)
-    globalThis.__MERMEID_ENTITY_TYPE_ALLOWLIST__ = editor_configuration.entity_type_definitions.map(d => d.type);
+    globalThis.__MERMEID_ENTITY_TYPE_ALLOWLIST__ = [
+        ...editor_configuration.entity_type_definitions.map(d => d.type),
+        INCIPIT_ENTITY_TYPE,
+    ];
 }
 
 function syncLanguageToComponents(language) {
@@ -404,6 +408,7 @@ function syncLanguageToComponents(language) {
         "adwlm-filesystem-manager",
         "adwlm-graph-view",
         "adwlm-entity-editor",
+        "adwlm-incipit-view#incipit-preview",
     ];
 
     componentSelectors.forEach((selector) => {
@@ -499,13 +504,35 @@ function constructJsonLdFromQuads(quads) {
     return itemOrder.map(key => items[key]);
 }
 
-document.addEventListener("adwlm-filesystem-manager:entity-to-edit", (event) => {
+document.addEventListener("adwlm-filesystem-manager:entity-to-edit", async (event) => {
     let entity_to_edit = event.detail;
     let file_contents = entity_to_edit.contents;
 
     // Update the XML and RDF renderers
     let xml_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'xml-output'] fieldset pre");
     let rdf_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'rdf-output'] fieldset pre");
+
+    // Incipits are MEI files, not RDF: show the MEI in the XML tab, metadata in entity editor and notation in preview.
+    if (isIncipitFilePath(entity_to_edit.path)) {
+        if (rdf_renderer) rdf_renderer.innerText = "";
+        if (xml_renderer) xml_renderer.innerText = file_contents;
+
+        const filename = entity_to_edit.path.slice(entity_to_edit.path.lastIndexOf("/") + 1);
+        try {
+            entity_to_edit.entity_iri = await getIncipitIri(entity_to_edit.repository_path, filename);
+        } catch (error) {
+            console.error("Failed to look up incipit IRI:", error);
+        }
+        entity_to_edit.entity_type = INCIPIT_ENTITY_TYPE;
+        entity_to_edit.isIncipit = true;
+        entity_editor.entity_to_edit = entity_to_edit;
+
+        const graph_view = document.querySelector("adwlm-graph-view");
+        if (graph_view) {
+            graph_view.entity_to_edit = entity_to_edit;
+        }
+        return;
+    }
 
     if (rdf_renderer) {
         rdf_renderer.innerText = entity_to_edit.rdf_output || file_contents;

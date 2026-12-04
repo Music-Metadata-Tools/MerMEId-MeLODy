@@ -603,10 +603,6 @@ melod:Meter
 melod:MusicIncipit
   a               sh:NodeShape ;
   rdfs:label      "Incipit"@en, "Incipit"@de ;
-  sh:property   [ sh:description  "Data of the plaine and easy code of the incipit"@en, "Daten des plaine and easy code des Incipits"@de ;
-                  sh:name         "PAE data"@en, "PAE-Daten"@de ;
-                  sh:path         melod:hasIncipitValue ;
-                ] ;
   sh:property   [ sh:description  "Text of the Incipit"@en, "Text des Incipits"@de ;
                   sh:name         "Incipit Text"@en, "Incipit-Text"@de ;
                   sh:path         melod:hasIncipitText ;
@@ -616,17 +612,22 @@ melod:MusicIncipit
                   sh:languageIn   ( "en" "de" "fr" "it" "nl" "da" "es" "ab" "aa" "af" "sq" "am" "ar" "an" "hy" "as" "ay" "az" "ba" "eu" "bn" "dz" "bh" "bi" "br" "bg" "my" "be" "km" "ca" "zh" "co" "hr" "cs" "eo" "et" "fo" "fa" "fj" "fi" "fy" "gl" "gd" "gv" "ka" "el" "kl" "gn" "gu" "ht" "ha" "he" "hi" "hu" "is" "io" "id" "ia" "ie" "iu" "ik" "ga" "ja" "jv" "kn" "ks" "kk" "rw" "ky" "rn" "tlh" "ko" "ku" "lo" "la" "lv" "li" "ln" "lt" "mk" "mg" "ms" "ml" "mt" "mi" "mr" "mo" "mn" "na" "ne" "no" "nb" "nn" "oc" "or" "om" "ps" "pl" "pt" "pa" "qu" "rm" "ro" "ru" "sm" "sg" "sa" "sr" "sh" "st" "tn" "sn" "ii" "sd" "si" "ss" "sk" "sl" "so" "su" "sw" "sv" "tl" "tg" "ta" "tt" "te" "th" "bo" "ti" "to" "ts" "tr" "tk" "tw" "ug" "uk" "ur" "uz" "vi" "vo" "wa" "cy" "wo" "xh" "yi" "yo" "zu" ) ;
                 ] ;
   sh:property   [ sh:description  "Incipit in MEI"@en, "Incipit in MEI"@de ;
-                  sh:name         "Incipit in MEI"@en, "Incipit in MEI"@de ;
+                  sh:name         "MEI"@en, "MEI"@de ;
                   sh:path         melod:hasMEIScore ;
                   sh:nodeKind sh:IRI ;
                   sh:class melod:IncipitEntity ;
                   sh:minCount     0 ;
-                ] ;        
+                ] ;    
+  sh:property   [ sh:description  "Data of the plaine and easy code of the incipit"@en, "Daten des plaine and easy code des Incipits"@de ;
+                  sh:name         "PAE data"@en, "PAE-Daten"@de ;
+                  sh:path         melod:hasIncipitValue ;
+                ] ;    
   sh:targetClass  melod:MusicIncipit .
 
 
 melod:Event
   a sh:NodeShape, rdfs:Class ;
+  rdfs:label      "Event (without IRI)"@en, "Ereignis (ohne IRI)"@de ;
   sh:property   [ sh:description "Name of the Event" ;
                   sh:name "Name" ;
                   sh:minCount 0 ;
@@ -662,6 +663,7 @@ melod:Event
 
   melod:PerformanceEvent
   a sh:NodeShape, rdfs:Class ;
+  rdfs:label      "Performance Event (without IRI)"@en, "Aufführung (ohne IRI)"@de ;
   sh:property   [ sh:description "Name of the Performance Event" ;
                   sh:name "Name" ;
                   sh:minCount 1 ;

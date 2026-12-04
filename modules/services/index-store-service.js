@@ -18,6 +18,7 @@ export const INDEXES = [
   { name: "PerformanceEvent", url: "performanceEvents.ttl", labels: { en: "Performance Event", de: "Aufführung" } },
   { name: "Bibliography", url: "bibliography.ttl", labels: { en: "Bibliography", de: "Bibliographie" } },
   { name: "DataCollection", url: "dataCollections.ttl", labels: { en: "Data Collection", de: "Data Collection" } },
+  { name: "Incipit", url: "incipits.ttl", labels: { en: "Incipit", de: "Incipit" } },
 ];
 
 class IndexStoreService {

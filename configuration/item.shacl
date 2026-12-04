@@ -110,8 +110,8 @@ melod:Item
                   #sh:defaultValue "https://mei-metadata.org/events/" ;
                   #sh:pattern      "^https://mei-metadata.org/events/\\d{8}" ;
                   sh:or (
-                    [ sh:class melod:EventEntity ; rdfs:label "Event Entity"@en,"Ereignis-Entität"@de ; sh:nodeKind sh:IRI ]
-                    [ sh:node melod:Event ; rdfs:label "Event"@en,"Ereignis" ]
+                    [ sh:class melod:EventEntity ; rdfs:label "Event entity"@en,"Ereignis-Entität"@de ; sh:nodeKind sh:IRI ]
+                    [ sh:node melod:Event ; rdfs:label "Event without IRI"@en,"Ereignis ohne IRI"@de ]
                   ) ;
                   sh:path melod:hasHistoricEvent
                 ] ;
@@ -320,7 +320,7 @@ melod:Item
                   sh:minCount 0 ;
                   sh:or (
                     [ rdfs:label "Paper"@en,"Papier"@de ; sh:node melod:PaperDetail ]
-                    [ rdfs:label "Other physical mediums"@en,"Andere physikalische Medien"@de ; sh:datatype xsd:string ; dash:singleLine false ]
+                    [ rdfs:label "Other physical mediums"@en,"Andere physikalische Medien"@de ; sh:datatype  rdf:HTML ; dash:singleLine false ]
                   ) ;
                   sh:path melod:hasPhysMedium
                 ] ;
@@ -834,6 +834,7 @@ melod:Relation
 
   melod:Event
   a sh:NodeShape, rdfs:Class ;
+  rdfs:label      "Event (without IRI)"@en, "Ereignis (ohne IRI)"@de ;
   owl:imports     terms:melod-terms.ttl ;
   sh:property   [ sh:description "Name of the Event"@en, "Name des Ereignisses"@de ;
                   sh:name "Name"@en, "Name"@de ;

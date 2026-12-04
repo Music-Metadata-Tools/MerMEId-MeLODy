@@ -133,6 +133,10 @@ export default class ADWLMAddRepositoryDialog extends LitElement {
         clone_progress: {
             type: Object,
             attribute: false,
+        },
+        clone_progress: {
+            type: Object,
+            attribute: false,
         }
     };
 

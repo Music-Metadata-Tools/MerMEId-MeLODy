@@ -8,6 +8,9 @@ import "./push-conflict-dialog/index.js";
 import * as CONSTANTS from "./constants.js";
 import { filesystemService } from "../services/filesystem-service.js";
 import { getProjectDomain, findEntityIri } from "../services/project-domain.js";
+import { indexStoreService } from "../services/index-store-service.js";
+import { isTrackedFilePath } from "../services/tracked-files.js";
+import { INCIPITS_FOLDER, isIncipitFilePath, syncIncipitsForExpression } from "../services/incipit-service.js";
 
 const filesystem = filesystemService.getInstance();
 
@@ -525,11 +528,17 @@ export default class ADWLMFilesystemManager extends LitElement {
                     staged_files_details.disabled = true;
                     target.loading = false;
 
-                    // Clear the entity editor
-                    this.dispatchEvent(new CustomEvent("adwlm-filesystem-manager:clear-entity-editor", {
-                        "bubbles": true,
-                        "composed": true,
-                    }));
+                // Clear the entity editor
+                this.dispatchEvent(new CustomEvent("adwlm-filesystem-manager:clear-entity-editor", {
+                    "bubbles": true,
+                    "composed": true,
+                }));
+
+                // Notify entity-search to reload indexes
+                document.dispatchEvent(new CustomEvent("adwlm-entity-search:clear-indexes", {
+                    bubbles: true,
+                    composed: true
+                }));
 
                     // Notify entity-search to reload indexes
                     document.dispatchEvent(new CustomEvent("adwlm-entity-search:clear-indexes", {
@@ -973,7 +982,7 @@ export default class ADWLMFilesystemManager extends LitElement {
                         const successfulFolders = new Set();
 
                         for (const file of selected_staged_files) {
-                            if (!(file.path.includes('/') && file.path.endsWith('.ttl'))) {
+                            if (!isTrackedFilePath(file.path)) {
                                 continue; // a bare directory entry, not an actual entity file
                             }
                             try {
@@ -1365,6 +1374,10 @@ export default class ADWLMFilesystemManager extends LitElement {
                         // Just log the error
                     }
 
+                    if (entity_to_save.path.startsWith("expressions/")) {
+                        await this._syncIncipitsForExpression(entity_to_save.rdf_contents);
+                    }
+
                     // For regular saves, keep selection aligned with saved file.
                     // For Quick Add, keep the current editor context unchanged.
                     if (!isQuickAdd && this._selected_repository_path && this._file_path) {
@@ -1375,15 +1388,18 @@ export default class ADWLMFilesystemManager extends LitElement {
                     await this._list_staged_files();
                     await this._updateRepositoryTreeStatus();
 
-                    document.dispatchEvent(new CustomEvent("adwlm-entity-search:reload-indexes", {
-                        bubbles: true,
-                        composed: true
-                    }));
+                    // Reload the shared index store, after the indexes and incipits are written.
+                    await indexStoreService.reloadIndexes(this._selected_repository_path);
 
             } catch (error) {
                 console.error('Failed to save entity:', error);
                 // Show error message to user
             }
+        });
+
+        // An incipit was uploaded or replaced in the entity editor
+        document.addEventListener("adwlm-entity-editor:incipit-files-changed", async () => {
+            await this._refreshIncipitFiles();
         });
 
         render_root.addEventListener("sl-show", async (event) => {
@@ -1949,7 +1965,8 @@ export default class ADWLMFilesystemManager extends LitElement {
             let folder_name = folder_relative_path.includes("/") ? folder_relative_path.substring(folder_relative_path.lastIndexOf("/") + 1) : folder_relative_path;
             let folder_absolute_path = `${repository_path}/${folder_relative_path}`;
 
-            if (this.entity_type_definitions.filter(definition => definition.folder_name === folder_name)[0]?.folder_name) {
+            if (this.entity_type_definitions.filter(definition => definition.folder_name === folder_name)[0]?.folder_name
+                || folder_relative_path === INCIPITS_FOLDER) {
                 tree_subitems += `<sl-tree-item lazy data-entry-type="${CONSTANTS.FOLDER_SCHEME_NAME}" data-entry-absolute-path="${folder_absolute_path}" data-entry-relative-path="${folder_relative_path}" data-entry-name="${folder_name}">${folder_name}</sl-tree-item>`;
             }
             
@@ -1960,7 +1977,7 @@ export default class ADWLMFilesystemManager extends LitElement {
             let file_name = file_relative_path.includes("/") ? file_relative_path.substring(file_relative_path.lastIndexOf("/") + 1) : file_relative_path;
             let file_absolute_path = `${repository_path}/${file_relative_path}`;
 
-            if (file_name.endsWith('.ttl') || file_name.endsWith('.rdf')) {
+            if (file_name.endsWith('.ttl') || file_name.endsWith('.rdf') || isIncipitFilePath(file_relative_path)) {
                 tree_subitems += `<sl-tree-item data-entry-type="${CONSTANTS.FILE_SCHEME_NAME}" data-entry-absolute-path="${file_absolute_path}" data-entry-relative-path="${file_relative_path}" data-entry-name="${file_name}">${file_name}</sl-tree-item>`;
             }
             
@@ -2054,6 +2071,51 @@ export default class ADWLMFilesystemManager extends LitElement {
     //     return true;
     // }
     // ---------------------------------------------------------------------
+    async _syncIncipitsForExpression(expression_rdf) {
+        try {
+            const updated = await syncIncipitsForExpression(this._selected_repository_path, expression_rdf);
+            if (updated.length === 0) return;
+
+            const alert = document.createElement('sl-alert');
+            alert.variant = 'success';
+            alert.closable = true;
+            alert.duration = 6000;
+            const icon = document.createElement('sl-icon');
+            icon.slot = 'icon';
+            icon.name = 'check2-circle';
+            const label = this.ui_language === 'de' ? 'Incipit-Metadaten aktualisiert' : 'Incipit metadata updated';
+            alert.append(icon, document.createTextNode(`${label}: ${updated.join(', ')}`));
+            document.body.append(alert);
+            alert.toast();
+
+            // The save handler reloads the indexes afterwards
+            await this._refreshIncipitFiles({ reloadIndexes: false });
+        } catch (error) {
+            console.error('Failed to sync incipits of the expression:', error);
+        }
+    }
+
+    // Refreshes the incipits folder in the tree, the staged files and the indexes
+    async _refreshIncipitFiles({ reloadIndexes = true } = {}) {
+        const render_root = this.renderRoot;
+        const folderTree = render_root.querySelector(`sl-tree-item[data-entry-type="${CONSTANTS.FOLDER_SCHEME_NAME}"][data-entry-relative-path="${INCIPITS_FOLDER}"]`);
+        if (folderTree) {
+            await this._generate_folder_tree(folderTree);
+        } else {
+            const repoTree = render_root.querySelector(`sl-tree-item[data-entry-type="${CONSTANTS.REPO_FOLDER_SCHEME_NAME}"][data-entry-absolute-path="${this._selected_repository_path}"]`);
+            if (repoTree) {
+                await this._generate_folder_tree(repoTree);
+            }
+        }
+
+        await this._list_staged_files();
+        await this._updateRepositoryTreeStatus();
+
+        if (reloadIndexes) {
+            await indexStoreService.reloadIndexes(this._selected_repository_path);
+        }
+    }
+
     async selectEntityInTree(relativePath) {
         if (!relativePath || !this._selected_repository_path) return false;
 
@@ -2133,6 +2195,7 @@ export default class ADWLMFilesystemManager extends LitElement {
             let entity_to_edit = {
                 contents: file_contents,
                 path: this._file_path,
+                repository_path: this._selected_repository_path,
             };
 
             this.dispatchEvent(new CustomEvent("adwlm-filesystem-manager:entity-to-edit", {
@@ -2221,7 +2284,7 @@ export default class ADWLMFilesystemManager extends LitElement {
 
         // Sort files and directories in different arrays
         staged_file_relative_paths.forEach(path => {
-            if (path.includes("/") && path.includes('.ttl')) {
+            if (isTrackedFilePath(path.replace(/-deleted$/, ""))) {
                 this._staged_files.push(path);
             } else {
                 this._staged_directories.push(path);
