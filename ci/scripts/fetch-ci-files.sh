@@ -11,14 +11,14 @@ base_url=${EDITOR_REPO_URL:-https://raw.githubusercontent.com/Music-Metadata-Too
 mkdir -p "$dir/queries"
 
 for script_name in datasets-generator.sh change-project-domain.sh apply-project-domain.sh; do
-  echo "fetching $script_name (ref: $ref)"
+  echo "fetching $script_name"
   curl --fail --silent --show-error --output "$dir/$script_name" "$base_url/ci/scripts/$script_name"
 done
 
-echo "fetching incipits.py (ref: $ref)"
+echo "fetching incipits.py"
 curl --fail --silent --show-error --output "$dir/incipits.py" "$base_url/modules/datasets-generator/incipits.py"
 
 for query_name in persons institutions places venues events performanceEvents instrumentations works expressions manifestations items bibliography letters dataCatalogs dataCollections; do
-  echo "fetching $query_name.sparql (ref: $ref)"
+  echo "fetching $query_name.sparql"
   curl --fail --silent --show-error --output "$dir/queries/$query_name.sparql" "$base_url/modules/datasets-generator/$query_name.sparql"
 done

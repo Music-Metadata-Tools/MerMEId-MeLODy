@@ -31,6 +31,7 @@ jobs:
       - name: Fetch CI files
         run: |
           apk add --no-cache curl
+          echo "Editor CI files: ${EDITOR_REPO_URL}/${EDITOR_REPO_REF}"
           curl --fail --silent --show-error --output fetch-ci-files.sh "${EDITOR_REPO_URL}/${EDITOR_REPO_REF}/ci/scripts/fetch-ci-files.sh"
           sh fetch-ci-files.sh melody-ci
         env:
