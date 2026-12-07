@@ -65,9 +65,11 @@ build_incipit_index:
   script:
   - mkdir -p indexes
   - python melody-ci/incipits.py
+  - mkdir -p output-incipits
+  - cp indexes/incipits.ttl output-incipits/incipits.ttl
   artifacts:
     paths:
-    - indexes/incipits.ttl
+    - output-incipits/incipits.ttl
 
 push_indexes:
   image: alpine:latest
@@ -84,6 +86,7 @@ push_indexes:
   - git config user.email "ci@gitlab.rlp.net"
   - git config user.name "GitLab CI"
   - git remote set-url origin "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
+  - if [ -f output-incipits/incipits.ttl ]; then cp output-incipits/incipits.ttl indexes/incipits.ttl; fi
   - git add indexes
   - git diff --staged --quiet || git commit -m "Updated indexes [skip ci]"
   - git push origin HEAD:${CI_COMMIT_BRANCH}
