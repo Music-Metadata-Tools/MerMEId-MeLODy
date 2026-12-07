@@ -1,0 +1,37 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix melod: <https://lod.academy/melod/vocab/ontology#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix cidoc: <http://www.cidoc-crm.org/cidoc-crm/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# Preselection form shown before a manuscript (and its item) is created.
+# The editor reads the three values below by their paths (rdfs:label,
+# cidoc:P50_has_current_keeper, melod:hasShelfmark) and builds the title
+# from melod_ui:title_pattern in editor-default.ttl. Names, descriptions and
+# order can be changed freely; the paths and the target class
+# melod:ManuscriptPreselection must stay the same.
+melod:ManuscriptPreselection
+  a               sh:NodeShape, rdfs:Class ;
+  sh:property   [ sh:description "Own label of the source, e.g. a letter or number"@en, "Eigene Bezeichnung der Quelle, z.B. Buchstabe oder Nummer"@de ;
+                  sh:name "Label"@en, "Bezeichnung"@de ;
+                  sh:order 1 ;
+                  sh:minCount 0 ;
+                  sh:maxCount 1 ;
+                  sh:path rdfs:label
+                ] ;
+  sh:property   [ sh:description "Choose institution..."@en, "Wähle Institution..."@de ;
+                  sh:name "Repository"@en, "Fundort"@de ;
+                  sh:order 2 ;
+                  sh:minCount 1 ;
+                  sh:maxCount 1 ;
+                  sh:class melod:InstitutionEntity ;
+                  sh:path cidoc:P50_has_current_keeper
+                ] ;
+  sh:property   [ sh:description "Shelfmark of the source in the repository"@en, "Signatur der Quelle am Fundort"@de ;
+                  sh:name "Shelfmark"@en, "Signatur"@de ;
+                  sh:order 3 ;
+                  sh:minCount 1 ;
+                  sh:maxCount 1 ;
+                  sh:path melod:hasShelfmark
+                ] ;
+  sh:targetClass  melod:ManuscriptPreselection .

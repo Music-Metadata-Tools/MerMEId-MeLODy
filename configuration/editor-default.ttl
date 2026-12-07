@@ -70,3 +70,41 @@ melod:Letter a melod:Entity ;
     rdfs:label "Letter"@en , "Brief"@de ;
     melod_ui:entity_folder_name "letters" ;
     melod_ui:shacl_file_location "configuration/letter.shacl" .
+
+# Form variants. An entity type with variants has to be created through one of them:
+# the "New" dialog lists the variants below their entity type.
+# 1. melod_ui:variant_of names the entity type; the variant IRI is stored as an additional
+#    rdf:type of the entity (e.g. <...> a melod:Manifestation, melod:Manuscript), so the
+#    editor loads the variant's form again when the entity is reopened;
+# 2. melod_ui:shacl_file_location is the variant's own shapes file (its root shape keeps
+#    sh:targetClass of the entity type, e.g. melod:Manifestation);
+# 3. melod_ui:creates_linked_item (optional) names an item variant: before the entity is
+#    created, the form in melod_ui:preselection_shacl_file_location asks for label,
+#    repository and shelfmark; the title built from melod_ui:title_pattern
+#    (placeholders {label}, {siglum}, {shelfmark}) is set as the title of the manifestation
+#    and the label of a new item, which is linked via lrmoo:R7_exemplifies and saved
+#    together with the manifestation;
+# 4. melod_ui:order sorts the variants in the "New" dialog.
+melod:Manuscript a melod_ui:EntityVariant ;
+    melod_ui:variant_of melod:Manifestation ;
+    rdfs:label "Manuscript"@en , "Handschrift"@de ;
+    melod_ui:shacl_file_location "configuration/manifestation-manuscript.shacl" ;
+    melod_ui:creates_linked_item melod:ManuscriptItem ;
+    melod_ui:preselection_shacl_file_location "configuration/manuscript-preselection.shacl" ;
+    melod_ui:title_pattern "{label}: {siglum} {shelfmark}" ;
+    melod_ui:order 1 .
+melod:Print a melod_ui:EntityVariant ;
+    melod_ui:variant_of melod:Manifestation ;
+    rdfs:label "Print"@en , "Druck"@de ;
+    melod_ui:shacl_file_location "configuration/manifestation-print.shacl" ;
+    melod_ui:order 2 .
+melod:ManuscriptItem a melod_ui:EntityVariant ;
+    melod_ui:variant_of melod:Item ;
+    rdfs:label "Item (manuscript)"@en , "Exemplar (Handschrift)"@de ;
+    melod_ui:shacl_file_location "configuration/item-manuscript.shacl" ;
+    melod_ui:order 1 .
+melod:PrintItem a melod_ui:EntityVariant ;
+    melod_ui:variant_of melod:Item ;
+    rdfs:label "Item (print)"@en , "Exemplar (Druck)"@de ;
+    melod_ui:shacl_file_location "configuration/item-print.shacl" ;
+    melod_ui:order 2 .

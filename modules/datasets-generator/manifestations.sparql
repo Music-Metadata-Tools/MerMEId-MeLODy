@@ -17,8 +17,16 @@ construct {
     skos:related ?contributor_iri ;
     skos:related ?place_iri .
 } where {
-  select ?manifestation_iri ?label ?classification ?expression_iri ?manifestation_part_iri ?collection_iri ?contributor_iri ?publisher_iri ?place_iri where {
+  select ?manifestation_iri ?label ?type ?classification ?expression_iri ?manifestation_part_iri ?collection_iri ?contributor_iri ?publisher_iri ?place_iri where {
     ?manifestation_iri a melod:Manifestation .
+    OPTIONAL {
+      ?manifestation_iri a melod:Manuscript .
+      bind(melod:Manuscript AS ?type) .
+    }
+    OPTIONAL {
+      ?manifestation_iri a melod:Manuscript .
+      bind(melod:Manuscript AS ?type) .
+    }
     OPTIONAL { 
       ?manifestation_iri melod:hasTitle ?title_subj .
       ?title_subj rdfs:label ?existing_label .

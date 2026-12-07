@@ -188,12 +188,25 @@ export default class ADWLMFilesystemManager extends LitElement {
         if (changedProperties.has("entity_to_save")) {
             let entity_to_save = this.entity_to_save;
             if (entity_to_save !== null) {
-                // dispatch internal event, as the actions to take are asynchronous
-                this.dispatchEvent(new CustomEvent("_save-entity", {
-                    "detail": this.entity_to_save,
-                }));
+                this.saveEntity(entity_to_save);
             }
         }
+    }
+
+    /**
+     * Saves an entity file. Saves run one after another: setting entity_to_save twice
+     * in one tick would be collapsed into one update, and parallel saves would run
+     * git add at the same time (e.g. a manuscript and its automatically created item).
+     */
+    saveEntity(entity_to_save) {
+        this._saveQueue = (this._saveQueue ?? Promise.resolve()).then(() => new Promise(resolve => {
+            // dispatch internal event, as the actions to take are asynchronous
+            this.dispatchEvent(new CustomEvent("_save-entity", {
+                "detail": { ...entity_to_save, _onSaved: resolve },
+            }));
+        }));
+
+        return this._saveQueue;
     }
     static styles = styles;
 
@@ -1482,6 +1495,9 @@ export default class ADWLMFilesystemManager extends LitElement {
             } catch (error) {
                 console.error('Failed to save entity:', error);
                 // Show error message to user
+            } finally {
+                // let the next queued save start (see saveEntity)
+                event.detail?._onSaved?.();
             }
         });
 

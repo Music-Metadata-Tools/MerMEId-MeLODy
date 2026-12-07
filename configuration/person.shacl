@@ -149,9 +149,33 @@ melod:Date
   owl:imports     terms:melod-terms.ttl ;
   sh:property   [ sh:name      "Date"@en, "Datum"@de ;
                   sh:maxCount  1 ;
-                  sh:datatype  xsd:date ;
-                  sh:path  melod:isodate
+                  sh:path  melod:isodate ;
+                  sh:pattern "^\\d{1,4}$" ;
+                  sh:or (
+                    [ rdfs:label "Date (YYYY-MM-DD)"@en, "Datum (JJJJ-MM-DD)"@de ; sh:datatype xsd:date ]
+                    [ rdfs:label "Year (YYYY)"@en, "Jahr (JJJJ)"@de ; sh:datatype xsd:gYear ;  ]
+                  )
                 ] ;
+  sh:xone (
+		[
+			sh:property [
+        sh:name      "Date (YYYY-MM-DD)"@en, "Datum (JJJJ-MM-DD)"@de ;
+				sh:path melod:isodate ;
+        rdfs:label "Date (YYYY-MM-DD)"@en, "Datum (JJJJ-MM-DD)"@de ;
+        sh:datatype  xsd:date ;
+				sh:maxCount  1 ;
+			] ;
+		]
+	  [
+			sh:property [
+        sh:name      "Year (YYYY)"@en, "Jahr (JJJJ)"@de ;
+        sh:pattern "^\\d{1,4}$" ;
+				sh:path melod:year ;
+        rdfs:label "Year (YYYY)"@en, "Jahr (JJJJ)"@de ;
+				sh:maxCount  1 ;
+			];
+		]
+	) ;
   sh:property   [ sh:name      "Description"@en, "Beschreibung"@de ;
                   sh:description "e.g. 22 January 1880"@en, "z.B. 22. Januar 1880"@de ;
                   sh:maxCount  1 ;

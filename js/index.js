@@ -86,6 +86,8 @@ output.querySelector("pre").innerText = form.serialize();
 let filesystem_manager = document.querySelector("adwlm-filesystem-manager");
 let entity_editor = document.querySelector("adwlm-entity-editor");
 
+const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+
 function convertJsonLdToXml(json_ld_contents) {
     // First find the subject entity (the one with urn:uuid)
     const subjectEntity = json_ld_contents.find(item => 
@@ -98,32 +100,43 @@ function convertJsonLdToXml(json_ld_contents) {
         return;
     }
 
+    // Collect all rdf:types of the subject: a form variant adds a second type
+    // (e.g. melod:Manuscript), and multi-valued properties are split into
+    // separate objects with the same @id
+    const subjectTypes = new Set();
+    for (const item of json_ld_contents) {
+        if (item['@id'] !== subjectEntity['@id']) continue;
+        for (const type of [item[RDF_TYPE]].flat()) {
+            if (type?.['@id']) subjectTypes.add(type['@id']);
+        }
+    }
+
     // Check entity type based only on the subject entity
-    const isPersonEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Person';
+    const isPersonEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Person');
     
-    const isPlaceEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Place';
+    const isPlaceEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Place');
 
-    const isVenueEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Venue';
+    const isVenueEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Venue');
 
-    const isEventEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Event';
+    const isEventEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Event');
 
-    const isPerformanceEventEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#PerformanceEvent';
+    const isPerformanceEventEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#PerformanceEvent');
 
-    const isInstitutionEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Institution';
+    const isInstitutionEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Institution');
 
-    const isBibliographyEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Bibliography';
+    const isBibliographyEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Bibliography');
 
-    const isInstrumentationEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Instrumentation';
+    const isInstrumentationEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Instrumentation');
 
-    const isWorkEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Work';
+    const isWorkEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Work');
 
-    const isExpressionEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Expression';
+    const isExpressionEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Expression');
 
-    const isManifestationEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Manifestation';
+    const isManifestationEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Manifestation');
 
-    const isItemEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Item';
+    const isItemEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Item');
 
-    const isLetterEntity = subjectEntity['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Letter';
+    const isLetterEntity = subjectTypes.has('https://lod.academy/melod/vocab/ontology#Letter');
 
     if (isPersonEntity) {
         return PersonConverter.toXML(json_ld_contents);
@@ -258,13 +271,19 @@ document.addEventListener("adwlm-entity-editor:entity-to-save", (event) => {
     rdf_renderer.innerText = rdf_contents;
 
     // save the file in the repository
-    filesystem_manager.entity_to_save = entity_to_save;
+    filesystem_manager.saveEntity(entity_to_save);
 });
 
 // QuickAdd: save new entity without switching the main editor/renderer context
 document.addEventListener("adwlm-quick-add:entity-to-save", (event) => {
     let entity_to_save = event.detail;
-    filesystem_manager.entity_to_save = entity_to_save;
+    filesystem_manager.saveEntity(entity_to_save);
+});
+
+// Entity created together with the edited one (e.g. the item of a manuscript):
+// saved after it, without switching the main editor/renderer context
+document.addEventListener("adwlm-entity-editor:linked-entity-to-save", (event) => {
+    filesystem_manager.saveEntity(event.detail);
 });
 
 // Clear XML and RDF renderers when a new (unsaved) entity is being created
@@ -314,6 +333,25 @@ let SparqlQueries = {
             ?entity_type melod_ui:shacl_file_location ?shacl_file_location .
         }
     `,
+    "entity_variant_definitions": (language) => `
+        prefix melod: <https://lod.academy/melod/vocab/ontology#>
+        prefix melod_ui: <https://mei-metadata.org/ui/>
+        prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+        select ?variant ?variant_name ?variant_of ?shacl_file_location ?creates_linked_item ?preselection_shacl_file_location ?title_pattern ?order
+        where {
+            ?variant a melod_ui:EntityVariant ;
+                melod_ui:variant_of ?variant_of ;
+                melod_ui:shacl_file_location ?shacl_file_location ;
+                rdfs:label ?variant_name .
+            filter (lang(?variant_name) = '${language}')
+            optional { ?variant melod_ui:creates_linked_item ?creates_linked_item }
+            optional { ?variant melod_ui:preselection_shacl_file_location ?preselection_shacl_file_location }
+            optional { ?variant melod_ui:title_pattern ?title_pattern }
+            optional { ?variant melod_ui:order ?order }
+        }
+        order by ?variant_of ?order ?variant_name
+    `,
     "entity_type_detection":
         `
         prefix melod: <https://lod.academy/melod/vocab/ontology#>
@@ -336,6 +374,8 @@ class EntityTypeDefinition {
         this.name = name;
         this.folder_name = folder_name;
         this.shacl_file_location = shacl_file_location;
+        // form variants (melod_ui:EntityVariant), see configuration/editor-default.ttl
+        this.variants = [];
     }
 
     toString() {
@@ -372,6 +412,26 @@ function loadEntityTypeDefinitions(language) {
         let entity_type_definition = new EntityTypeDefinition(entity_type, entity_name, entity_folder_name, shacl_file_location);
 
         entity_type_definitions.push(entity_type_definition);
+    }
+
+    const variant_bindings = graph_store.query(SparqlQueries.entity_variant_definitions(language));
+    for (const binding of variant_bindings) {
+        const variant_of = binding.get("variant_of").value;
+        const entity_type_definition = entity_type_definitions.find(definition => definition.type === variant_of);
+        if (!entity_type_definition) {
+            console.warn("Form variant for unknown entity type:", binding.get("variant").value, variant_of);
+            continue;
+        }
+
+        entity_type_definition.variants.push({
+            type: binding.get("variant").value,
+            name: binding.get("variant_name").value,
+            variant_of,
+            shacl_file_location: binding.get("shacl_file_location").value,
+            creates_linked_item: binding.get("creates_linked_item")?.value ?? null,
+            preselection_shacl_file_location: binding.get("preselection_shacl_file_location")?.value ?? null,
+            title_pattern: binding.get("title_pattern")?.value ?? null,
+        });
     }
 
     graph_store.free();
@@ -525,15 +585,34 @@ document.addEventListener("adwlm-filesystem-manager:entity-to-edit", (event) => 
     let entity_type_bindings = graph_store.query(SparqlQueries.entity_type_detection);
     let entity_type_statements = [];
 
+    // The type of a form variant (e.g. melod:Manuscript) is an additional rdf:type
+    // next to the entity type: leave it out here, it is detected below
+    const entity_type_definitions = entity_editor?.entity_type_definitions ?? [];
+    const variant_types = new Set(entity_type_definitions.flatMap(definition => definition.variants.map(variant => variant.type)));
+
     for (const binding of entity_type_bindings) {
         let entity_iri = binding.get("entity_iri").value;
         let entity_type = binding.get("entity_type").value;
+        if (variant_types.has(entity_type)) {
+            continue;
+        }
         let entity_type_statement = {
             iri: entity_iri,
             type: entity_type,
         };
 
         entity_type_statements.push(entity_type_statement);
+    }
+
+    let form_variant = null;
+    if (entity_type_statements.length === 1) {
+        const { iri, type } = entity_type_statements[0];
+        const variants = entity_type_definitions.find(definition => definition.type === type)?.variants ?? [];
+        if (variants.length > 0) {
+            const type_bindings = graph_store.query(`select ?type where { <${iri}> a ?type }`);
+            const types = new Set(Array.from(type_bindings, binding => binding.get("type").value));
+            form_variant = variants.find(variant => types.has(variant.type))?.type ?? null;
+        }
     }
 
     // Generate JSON-LD from all triples before freeing the store
@@ -566,6 +645,7 @@ document.addEventListener("adwlm-filesystem-manager:entity-to-edit", (event) => 
     let entity_type_statement = entity_type_statements[0];
     entity_to_edit.entity_iri = entity_type_statement.iri;
     entity_to_edit.entity_type = entity_type_statement.type;
+    entity_to_edit.form_variant = form_variant;
 
     entity_editor.entity_to_edit = entity_to_edit;
 

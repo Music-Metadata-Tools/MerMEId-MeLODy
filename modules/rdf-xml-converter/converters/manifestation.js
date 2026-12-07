@@ -131,8 +131,10 @@ export class ManifestationConverter {
         });
 
         // --- Find main manifestation object ---
+        // rdf:type is an array when a form variant adds a second type (e.g. melod:Manuscript)
         const main = Object.values(byId).find(obj =>
-            obj['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Manifestation'
+            [obj['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']].flat()
+                .some(type => type?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Manifestation')
         );
         if (!main) {
             console.warn('No main manifestation object found');

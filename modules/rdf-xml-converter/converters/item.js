@@ -140,8 +140,10 @@ export class ItemConverter {
         });
 
         // --- Find main manifestation object ---
+        // rdf:type is an array when a form variant adds a second type (e.g. melod:ManuscriptItem)
         const main = Object.values(byId).find(obj =>
-            obj['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Item'
+            [obj['http://www.w3.org/1999/02/22-rdf-syntax-ns#type']].flat()
+                .some(type => type?.['@id'] === 'https://lod.academy/melod/vocab/ontology#Item')
         );
         if (!main) {
             console.warn('No main item object found');

@@ -65,10 +65,22 @@ export default class ADWLMEntityTypesDialog extends LitElement {
             if (target.matches("sl-button#add-entity")) {
                 let entity_names_tree = render_root.querySelector("sl-tree");
                 let selected_entry = entity_names_tree.querySelector("sl-tree-item[selected]");
+                if (!selected_entry) {
+                    return;
+                }
+
+                // an entity type with form variants has to be created through one of them
+                if (selected_entry.hasAttribute("data-has-variants")) {
+                    selected_entry.expanded = true;
+                    this._showVariantHint();
+                    return;
+                }
+
                 let entity_type = selected_entry.dataset.entityType;
+                let variant = selected_entry.dataset.variant ?? null;
 
                 this.dispatchEvent(new CustomEvent("adwlm-entity-types-dialog:entity-to-add", {
-                    "detail": entity_type,
+                    "detail": { type: entity_type, variant },
                     "bubbles": true,
                     "composed": true,
                 }));
@@ -76,6 +88,18 @@ export default class ADWLMEntityTypesDialog extends LitElement {
                 entity_types_dialog.hide();
             }
         });
+    }
+
+    _showVariantHint() {
+        const alert = document.createElement('sl-alert');
+        alert.variant = 'primary';
+        alert.closable = true;
+        alert.duration = 4000;
+        alert.innerHTML = this.ui_language === "de"
+            ? `<sl-icon slot="icon" name="info-circle"></sl-icon>Bitte eine Variante auswählen.`
+            : `<sl-icon slot="icon" name="info-circle"></sl-icon>Please choose a variant.`;
+        document.body.append(alert);
+        alert.toast();
     }
 
     init() { }
