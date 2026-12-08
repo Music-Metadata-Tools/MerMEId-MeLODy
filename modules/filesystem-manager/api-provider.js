@@ -488,8 +488,7 @@ function createGithubProvider({ owner, repo }, token, {
             const { workflow_runs: runs } = await githubRest(
                 `/repos/${owner}/${repo}/actions/runs?head_sha=${sha}&per_page=100`
             );
-            const failedRun = runs.find((r) => r.status === "completed" && r.conclusion !== "success");
-            return { status: combineRunStatus(runs), url: (failedRun ?? runs[0])?.html_url ?? null };
+            return combineRunStatus(runs);
         },
 
         deleteBranch,
@@ -861,8 +860,7 @@ function createGitlabProvider({ host, projectPath }, token, {
             const { data: pipelines } = await gitlabRequest(
                 `${apiBase}/projects/${projectId}/pipelines?sha=${sha}&per_page=1`
             );
-            const pipeline = pipelines[0];
-            return { status: GITLAB_PIPELINE_STATUS[pipeline?.status] ?? "pending", url: pipeline?.web_url ?? null };
+            return GITLAB_PIPELINE_STATUS[pipelines[0]?.status] ?? "pending";
         },
 
         // An already deleted branch counts as success.
