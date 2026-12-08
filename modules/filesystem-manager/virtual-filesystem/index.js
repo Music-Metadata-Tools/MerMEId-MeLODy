@@ -745,7 +745,7 @@ export default class ADWLMVirtualFilesystem {
 
     // Pushes config.json to PROJECT_DOMAIN_BRANCH; the pipeline then rewrites all IRIs and pushes them to main.
     // Resolves on pipeline success. On pipeline failure or timeout the branch is deleted, main stays unchanged.
-    // onStatus(status, url) reports pending | running | success | failed.
+    // onStatus(status) reports pending | running | success | failed.
     async change_project_domain(repository_path, config_contents, domain, { onStatus = () => {} } = {}) {
         const fs = this._get_fs_for_repository(repository_path);
         const dir = this._get_dir_for_repository(repository_path);
@@ -765,11 +765,10 @@ export default class ADWLMVirtualFilesystem {
 
         const deadline = Date.now() + PIPELINE_TIMEOUT_MS;
         let status = "pending";
-        let url = null;
         while (true) {
             try {
-                ({ status, url } = await provider.getPipelineStatus(commit.id));
-                onStatus(status, url);
+                status = await provider.getPipelineStatus(commit.id);
+                onStatus(status);
             } catch (error) {
                 // Without read access the pipeline keeps running, so the branch is left to it.
                 if ([401, 403, 404].includes(error.status)) {
@@ -784,17 +783,13 @@ export default class ADWLMVirtualFilesystem {
                     return;
                 }
                 await provider.deleteBranch(PROJECT_DOMAIN_BRANCH).catch((error) => console.error(error));
-                const error = new Error("The pipeline finished, but the project domain was not changed. Does this repository use the central MerMEId MeLODy pipeline?");
-                error.url = url;
-                throw error;
+                throw new Error("The pipeline finished, but the project domain was not changed. Does this repository use the central MerMEId MeLODy pipeline?");
             }
             if (status === "failed" || Date.now() > deadline) {
                 await provider.deleteBranch(PROJECT_DOMAIN_BRANCH).catch((error) => console.error(error));
-                const error = new Error(status === "failed"
+                throw new Error(status === "failed"
                     ? "The pipeline changing the project domain failed. Nothing was changed."
                     : "The pipeline did not finish within 30 minutes. Nothing was changed.");
-                error.url = url;
-                throw error;
             }
             await new Promise((resolve) => setTimeout(resolve, PIPELINE_POLL_MS));
         }

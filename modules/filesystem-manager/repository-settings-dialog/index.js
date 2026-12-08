@@ -69,7 +69,7 @@ export default class ADWLMRepositorySettingsDialog extends LitElement {
                 <sl-input id="personal-access-token" label="Personal access token" type="password" value=""></sl-input>
                 <sl-input id="project-domain" label="Project domain" autocomplete="off"></sl-input>
                 <div id="project-domain-status" hidden>
-                    <sl-spinner></sl-spinner><span></span><a target="_blank" rel="noopener">Pipeline</a>
+                    <sl-spinner></sl-spinner><span></span>
                 </div>
                 <sl-button id="save-repository-settings" slot="footer" variant="primary">Save</sl-button>
             </sl-dialog>
@@ -137,7 +137,7 @@ export default class ADWLMRepositorySettingsDialog extends LitElement {
                     this.hide();
                 } catch (error) {
                     console.error("Failed to change the project domain:", error);
-                    this._toast("danger", error.message, error.url);
+                    this._toast("danger", error.message);
                 } finally {
                     this._setChangingDomain(false);
                     target.loading = false;
@@ -211,7 +211,7 @@ export default class ADWLMRepositorySettingsDialog extends LitElement {
         this._setChangingDomain(true);
         const config = { ...this._config, projectDomain: domain };
         await filesystem.change_project_domain(this.repository_path, JSON.stringify(config, null, 2) + "\n", domain, {
-            onStatus: (status, url) => this._showPipelineStatus(status, url),
+            onStatus: (status) => this._showPipelineStatus(status),
         });
         this._config = config;
         this.dispatchEvent(new CustomEvent("adwlm-repository-settings-dialog:project-domain-changed", {
@@ -227,28 +227,23 @@ export default class ADWLMRepositorySettingsDialog extends LitElement {
             input.readonly = changing;
         });
         if (changing) {
-            this._showPipelineStatus("pending", null);
+            this._showPipelineStatus("pending");
         } else {
             this.renderRoot.querySelector("#project-domain-status").hidden = true;
         }
     }
 
-    _showPipelineStatus(status, url) {
+    _showPipelineStatus(status) {
         const status_element = this.renderRoot.querySelector("#project-domain-status");
-        const link = status_element.querySelector("a");
         status_element.hidden = false;
         status_element.querySelector("span").textContent = PIPELINE_STATUS_TEXT[status] ?? "";
-        link.hidden = !url;
-        if (url) {
-            link.href = url;
-        }
     }
 
     hide() {
         this.renderRoot.querySelector("sl-dialog").hide();
     }
 
-    _toast(variant, message, url = null) {
+    _toast(variant, message) {
         // A static <sl-alert> in the template only toasts correctly once -
         // Shoelace moves it into a shared toast stack and removes it from
         // the DOM entirely once it hides, so a second .toast() call finds
@@ -257,17 +252,9 @@ export default class ADWLMRepositorySettingsDialog extends LitElement {
         const alert = document.createElement("sl-alert");
         alert.variant = variant;
         alert.closable = true;
-        alert.duration = url ? Infinity : 8000;
+        alert.duration = 8000;
         alert.innerHTML = `<sl-icon slot="icon" name="${variant === "success" ? "check2-circle" : "exclamation-triangle"}"></sl-icon>`;
         alert.append(message);
-        if (url) {
-            const link = document.createElement("a");
-            link.href = url;
-            link.target = "_blank";
-            link.rel = "noopener";
-            link.textContent = "Open pipeline";
-            alert.append(document.createElement("br"), link);
-        }
         document.body.append(alert);
         alert.toast();
     }
