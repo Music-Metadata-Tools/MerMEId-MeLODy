@@ -34,8 +34,8 @@
             </div>
 
             <h1 class="title">MerMEId MeLODy</h1>
-            
-                <sl-dropdown id="language-dropdown" placement="bottom-end" hoist>
+                <!-- Snow Button-->
+<sl-switch id="snow-toggle" size="small" checked title="Snow on/off" style="color:white;margin-right:10px;--sl-color-primary-600:#1b1b1b">Snow</sl-switch>                <sl-dropdown id="language-dropdown" placement="bottom-end" hoist>
                     <sl-button slot="trigger" outline class="button-header" variant="default" id="language-button">
                         <span id="language-button-label">Language: EN</span>
                         <sl-icon slot="suffix" name="chevron-down"></sl-icon>
@@ -266,9 +266,19 @@
     <script type="module" src="modules/graph-view/index.js"></script>
     <script type="module" src="modules/incipit-view/index.js"></script>
 
-    <!-- Snow-->
+    <!-- Snow -->
     <script src="js/snow.js"></script>
-    <script>snow.start({monthDayRange: "12/01-01/06"});</script>
+    <script>
+    const snowOpts = {monthDayRange: "12/01-01/06"};
+    snow.start(snowOpts);
+    document.getElementById('snow-toggle').addEventListener('sl-change', e => {
+    const on = e.target.checked;
+    document.getElementById('snow-canvas')?.toggleAttribute('hidden', !on);
+    on ? snow.start(snowOpts) : snow.stop();
+    });    
+    if (!document.getElementById('snow-canvas')) document.getElementById('snow-toggle').style.display = 'none';
+    </script>
+
 
 
 </body>
