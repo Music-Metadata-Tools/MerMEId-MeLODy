@@ -501,14 +501,3 @@ export default class ADWLMAddRepositoryDialog extends LitElement {
 }
 
 window.customElements.define("adwlm-add-repository-dialog", ADWLMAddRepositoryDialog);
-
-// https://github.com/isomorphic-git/isomorphic-git/blob/51f2ddb1c04e349bfa248a1fbbb9859605f433f2/__tests__/test-hosting-providers.js#L108
-
-// https://github.com/isomorphic-git/test.empty | isomorphic-git-test-push | c1cd7a39b4709db6794a75cee7b89c043b52fd8e
-// https://gitlab.com/isomorphic-git/test.empty | isomorphic-git-test-push | g6Q2bv6e6Sca7PKgzNjv
-// https://bitbucket.org/isomorphic-git/test.empty | isomorphic-git | nwTZtQKXEExLx3FhWSqT
-
-// MerMEId (granular pat): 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
-// GitLab mermeid-classic (classic pat): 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 | repo, user
-
-// https://gitlab.rlp.net/adwmainz/nfdi4culture/cdmd/mermeid.git | teoclaud | aGrcXmKzFAypt57zox-y | read_user, read_repository, write_repository

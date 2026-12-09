@@ -1,7 +1,7 @@
 import init_oxigraph, * as oxigraph from "https://cdn.jsdelivr.net/npm/oxigraph@0.4.5/+esm";
 import { filesystemService } from "../services/filesystem-service.js";
 
-await init_oxigraph();
+const oxigraphReady = init_oxigraph();
 
 export const INDEXES = [
   { name: "Person", url: "persons.ttl", labels: { en: "Person", de: "Person" } },
@@ -23,11 +23,18 @@ export const INDEXES = [
 
 class IndexStoreService {
   constructor() {
-    this.store = new oxigraph.Store();
+    this._store = null;
     this._loaded = false;
     this._loading = false;
     this._dataset_url = null;
     this._loadingPromise = null;
+  }
+
+  get store() {
+    if (!this._store) {
+      this._store = new oxigraph.Store();
+    }
+    return this._store;
   }
 
   async loadIndexes(selected_repository_path) {
@@ -45,6 +52,7 @@ class IndexStoreService {
   async _doLoadIndexes(selected_repository_path) {
     this._loading = true;
     this._selected_repository_path = selected_repository_path;
+    await oxigraphReady;
     const filesystem = filesystemService.getInstance();
 
     let loadedCount = 0;
@@ -91,13 +99,13 @@ class IndexStoreService {
       console.log("[index-store] reloadIndexes waiting for in-flight load to finish before resetting store");
       await this._loadingPromise;
     }
-    this.store = new oxigraph.Store();
+    this._store = null;
     this._loaded = false;
     await this.loadIndexes(selected_repository_path ?? this._selected_repository_path);
   }
 
   clear() {
-    this.store = new oxigraph.Store();
+    this._store = null;
     this._loaded = false;
     this._loading = false;
     this._selected_repository_path = null;

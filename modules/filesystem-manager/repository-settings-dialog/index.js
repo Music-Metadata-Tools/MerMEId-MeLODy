@@ -2,6 +2,7 @@ import { LitElement, html, css } from "https://cdn.jsdelivr.net/npm/lit/+esm";
 import { filesystemService } from "../../services/filesystem-service.js";
 import { getProjectDomain } from "../../services/project-domain.js";
 import * as oxigraph from "#oxigraph";
+import { oxigraphReady } from "../virtual-filesystem/index.js";
 
 const filesystem = filesystemService.getInstance();
 
@@ -181,6 +182,7 @@ export default class ADWLMRepositorySettingsDialog extends LitElement {
         this._project_domain_help = lock_reason
             ?? "IRI prefix of all entities, e.g. https://example.org/ (empty: urn:uuid:). Changing it rewrites all files of the remote repository via its pipeline.";
 
+        await oxigraphReady;
         this._validateProjectDomain();
 
         this.renderRoot.querySelector("sl-dialog").show();

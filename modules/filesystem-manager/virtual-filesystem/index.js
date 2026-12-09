@@ -13,7 +13,7 @@ const CONFIG_PATH = "configuration/config.json";
 const PROJECT_DOMAIN_BRANCH = "melody/project-domain";
 const PIPELINE_POLL_MS = 10 * 1000;
 const PIPELINE_TIMEOUT_MS = 30 * 60 * 1000;
-await init_oxigraph();
+export const oxigraphReady = init_oxigraph();
 
 export default class ADWLMVirtualFilesystem {
     // CORS PROXY REMNANT (pending deletion)
@@ -2154,6 +2154,7 @@ export default class ADWLMVirtualFilesystem {
 
     async _executeSparqlQuery(rdfContent, sparqlQuery) {
         try {
+            await oxigraphReady;
 
             this.store = new oxigraph.Store();
 
@@ -2171,6 +2172,7 @@ export default class ADWLMVirtualFilesystem {
 
     async _executeSparqlUpdate(existingIndexContent, updateContent, is_deleted=false) {
         try {
+            await oxigraphReady;
 
             this.entity_store = new oxigraph.Store();
             this.index_store = new oxigraph.Store();
