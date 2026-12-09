@@ -269,13 +269,13 @@
     <!-- Snow -->
     <script src="js/snow.js"></script>
     <script>
-    const snowOpts = {monthDayRange: "12/01-01/06"};
+    const snowOpts = {monthDayRange: "12/01-01/06", stickingRatio: 0.4, maxHeightRatio: 0.05};    
     snow.start(snowOpts);
     document.getElementById('snow-toggle').addEventListener('sl-change', e => {
     const on = e.target.checked;
     document.getElementById('snow-canvas')?.toggleAttribute('hidden', !on);
     on ? snow.start(snowOpts) : snow.stop();
-    });    
+    });
     if (!document.getElementById('snow-canvas')) document.getElementById('snow-toggle').style.display = 'none';
     </script>
 
