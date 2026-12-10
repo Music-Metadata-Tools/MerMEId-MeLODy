@@ -45,9 +45,9 @@ export function generateItemXML(data) {
 
         // phys desc
         !isEffectivelyEmpty(data.physDesc) || data.titlePages?.length > 0 || data.hands?.length > 0 ? `   <physDesc>
-    ${!isEffectivelyEmpty(data.physDesc?.extent) ? `    <extent quantity="${data.physDesc?.extent?.value || ''}" unit="${data.physDesc?.extent?.unit.split('#')[1] || ''}"/>` : ''}
+    ${!isEffectivelyEmpty(data.physDesc?.extent) ? `    <extent quantity="${data.physDesc?.extent?.value || ''}" unit="${data.physDesc?.extent?.unit?.split('#')[1] || ''}"/>` : ''}
     ${data.physDesc?.dimensions?.length > 0 ? `    <dimensions>
-${data.physDesc.dimensions.map(dimension => `           <${dimension.type || ''} unit="${dimension.unit.split('#')[1]}" quantity="${dimension.value}"/>`
+${data.physDesc.dimensions.map(dimension => `           <${dimension.type || ''} unit="${dimension.unit?.split('#')[1] || ''}" quantity="${dimension.value}"/>`
             ).join('\n')}
         </dimensions>` : ''}
 ${data.titlePages?.length > 0 ? data.titlePages.map((titlePage, index) => `        <titlePage label="${titlePage.type || ''}" n="${index + 1}">
@@ -70,7 +70,7 @@ ${data.physDesc?.watermarks?.length > 0 ? data.physDesc?.watermarks.map(watermar
                 <persName role="paper_maker"${watermark.paperMaker ? ` sameas="${watermark.paperMaker}"` : ''}/>
             </annot>`: ''}
     ${watermark.dimensions?.length > 0 ? `        <dimensions>
-${watermark.dimensions.map(dimension => `               <${dimension.type || ''} unit="${dimension.unit.split('#')[1]}" quantity="${dimension.value}"/>`
+${watermark.dimensions.map(dimension => `               <${dimension.type || ''} unit="${dimension.unit?.split('#')[1] || ''}" quantity="${dimension.value}"/>`
             ).join('\n')}
             </dimensions>` : ''}
         </watermark>`
@@ -121,7 +121,7 @@ ${watermark.dimensions.map(dimension => `               <${dimension.type || ''}
                     <locus>${data.physDesc.paperDetail.pagination}</locus>
                 </locusGrp>` : ''}
             ${data.physDesc.paperDetail.orientation ? `    <term>${data.physDesc.paperDetail.orientation}</term>` : ''}
-            ${!isEffectivelyEmpty(data.physDesc.paperDetail.extent) ? `    <extent quantity="${data.physDesc.paperDetail.extent.value}" unit="${data.physDesc.paperDetail.extent.unit.split('#')[1]}"/>` : ''}
+            ${!isEffectivelyEmpty(data.physDesc.paperDetail.extent) ? `    <extent quantity="${data.physDesc.paperDetail.extent.value}" unit="${data.physDesc.paperDetail.extent.unit?.split('#')[1] || ''}"/>` : ''}
             ${data.physDesc.paperDetail.format.length > 0 ? `     <dimensions type="format">
 ${data.physDesc.paperDetail.format.map(format => `                  <${format.type || ''} unit="${format.unit?.split('#')[1] || ''}" quantity="${format.value}"/>`
             ).join('\n')}
@@ -162,7 +162,7 @@ ${data.physDesc.paperDetail.rastral.dimensions.map(dimension => `               
                 <persName role="paper_maker"${watermark.paperMaker ? ` sameas="${watermark.paperMaker}"` : ''}/>
             </annot>`: ''}
     ${watermark.dimensions?.length > 0 ? `        <dimensions>
-${watermark.dimensions.map(dimension => `               <${dimension.type || ''} unit="${dimension.unit.split('#')[1]}" quantity="${dimension.value}"/>`
+${watermark.dimensions.map(dimension => `               <${dimension.type || ''} unit="${dimension.unit?.split('#')[1] || ''}" quantity="${dimension.value}"/>`
             ).join('\n')}
             </dimensions>` : ''}
         </watermark>`

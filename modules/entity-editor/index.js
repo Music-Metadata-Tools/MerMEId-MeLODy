@@ -27,6 +27,18 @@ const oxigraphReady = init_oxigraph();
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const MELOD = "https://lod.academy/melod/vocab/ontology#";
 const SKOS_PREF_LABEL = "http://www.w3.org/2004/02/skos/core#prefLabel";
+const SKOS_RELATED = "http://www.w3.org/2004/02/skos/core#related";
+
+// Turtle of all triples of a store (N-Triples, which is valid Turtle, if dump fails)
+function storeToTurtle(store) {
+    try {
+        return store.dump({ format: "text/turtle", from_graph_name: oxigraph.defaultGraph() });
+    } catch (error) {
+        return store.match(null, null, null, null)
+            .map(quad => `${quad.subject.toString()} ${quad.predicate.toString()} ${quad.object.toString()} .`)
+            .join("\n") + "\n";
+    }
+}
 
 // Escapes a string for a Turtle literal in double quotes
 function turtleLiteral(value) {
@@ -117,6 +129,17 @@ const styles =
             margin: 0;
             text-align: left;
             flex: 0 0 auto;
+        }
+
+        .header-container h2.variant-heading {
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .header-container h2.variant-heading sl-icon {
+            font-size: 1rem;
         }
         
         .iri-container sl-button::part(base) {
@@ -811,8 +834,11 @@ export default class ADWLMEntityEditor extends LitElement {
         // Reset unsaved changes state when loading new file
         // (a new entity filled from a preselection counts as unsaved, with or without a
         // prepared linked entity - otherwise the save button stays disabled)
-        this._hasUnsavedChanges = Boolean(entity_to_edit.prefilled || entity_to_edit.pending_linked_entity);
-        
+        this._hasUnsavedChanges = Boolean(entity_to_edit.prefilled || entity_to_edit.pending_linked_entity
+            || entity_to_edit.pending_related_entities?.length);
+        // form variant of the last saved state, for undo after a variant change
+        entity_to_edit.saved_form_variant = entity_to_edit.form_variant ?? null;
+
         // Pass the full entity path
         const config = await this._getRepoConfig();
         if (this._selected_repository_path !== 'default') {
@@ -958,9 +984,7 @@ export default class ADWLMEntityEditor extends LitElement {
                             </sl-button-group>
                             ${this.entity_to_edit ? html`
                                 <div class="header-container">
-                                    <h2>
-                                        ${this._incipit ? 'Incipit' : this._getEntityName(this.entity_to_edit.entity_type)}
-                                    </h2>
+                                    ${this._renderEntityHeading()}
                                     <div class="iri-container">
                                         <sl-button id="copy-iri" variant="neutral" size="small" title="Copy entity IRI">
                                             ${this.entity_to_edit.entity_iri}
@@ -1001,7 +1025,7 @@ export default class ADWLMEntityEditor extends LitElement {
                         <span>
                             ${this._sidePanelIncipit
                                 ? 'Incipit'
-                                : this._getEntityName(this._sidePanelEntity?.entity_type) || 'Linked Entity'}
+                                : this._getEntityName(this._sidePanelEntity?.entity_type, this._sidePanelEntity?.form_variant) || 'Linked Entity'}
                         </span>
 
                         <div style="display:flex; gap:0.3rem;">
@@ -1054,10 +1078,47 @@ export default class ADWLMEntityEditor extends LitElement {
     }
 
     // Add this helper method to the class
-    _getEntityName(entity_type) {
+    // Name of the entity type, or of its form variant if there is one
+    _getEntityName(entity_type, form_variant = null) {
         if (!this.entity_type_definitions) return '';
+        const variant = this._getVariantDefinition(entity_type, form_variant);
+        if (variant) return variant.name;
         const definition = this.entity_type_definitions.find(def => def.type === entity_type);
         return definition ? definition.name : '';
+    }
+
+    // Heading of the open entity; for an entity type with form variants a menu to set or
+    // change the variant (see _changeFormVariant)
+    _renderEntityHeading() {
+        if (this._incipit) {
+            return html`<h2>Incipit</h2>`;
+        }
+
+        const { entity_type, form_variant } = this.entity_to_edit;
+        const name = this._getEntityName(entity_type, form_variant);
+        const variants = this.entity_type_definitions?.find(definition => definition.type === entity_type)?.variants ?? [];
+        if (variants.length === 0) {
+            return html`<h2>${name}</h2>`;
+        }
+
+        const title = this.ui_language === "de" ? "Typ setzen oder ändern" : "Set or change type";
+        return html`
+            <sl-dropdown id="variant-dropdown" hoist>
+                <h2 slot="trigger" class="variant-heading" title=${title}>
+                    ${name}
+                    <sl-icon name="chevron-down"></sl-icon>
+                </h2>
+                <sl-menu @sl-select=${(event) => this._changeFormVariant(event.detail.item.value)}>
+                    ${variants.map(variant => html`
+                        <sl-menu-item value=${variant.type}>
+                            <sl-icon slot="prefix" name="check"
+                                style="visibility: ${variant.type === form_variant ? 'visible' : 'hidden'}"></sl-icon>
+                            ${variant.name}
+                        </sl-menu-item>
+                    `)}
+                </sl-menu>
+            </sl-dropdown>
+        `;
     }
 
     _applyUiLanguageToForms() {
@@ -1221,6 +1282,7 @@ export default class ADWLMEntityEditor extends LitElement {
                     this._saveLinkedItem(this.entity_to_edit);
                     // Remember the saved state so that "undo" resets to it
                     this.entity_to_edit.contents = rdf_output;
+                    this.entity_to_edit.saved_form_variant = this.entity_to_edit.form_variant ?? null;
                     this._hasUnsavedChanges = false;
                 }
             }
@@ -1326,8 +1388,18 @@ export default class ADWLMEntityEditor extends LitElement {
                     
                     // Get the last saved state from the entity_to_edit
                     if (this.entity_to_edit) {
-                        // Reset the form to the last saved state
-                        editor.dataset.values = this.entity_to_edit.contents;
+                        const entity = this.entity_to_edit;
+                        if ((entity.form_variant ?? null) !== (entity.saved_form_variant ?? null)) {
+                            // the variant was changed (heading menu): back to the saved variant
+                            // and its form, without the prepared changes of related entities
+                            entity.form_variant = entity.saved_form_variant ?? null;
+                            entity.pending_related_entities = null;
+                            await this._reloadEditorForm(entity.contents);
+                            this.requestUpdate();
+                        } else {
+                            // Reset the form to the last saved state
+                            editor.dataset.values = entity.contents;
+                        }
                         
                         // Reset unsaved changes flag
                         this._hasUnsavedChanges = false;
@@ -1670,11 +1742,12 @@ export default class ADWLMEntityEditor extends LitElement {
 
     // Blob URL of a shapes file with all index files of the repository appended
     // (they provide the options of sh:class selects); the plain file if they cannot be read
-    async _buildShapesUrl(shacl_file_location) {
+    // extra_content: e.g. the provisional index entry of a linked entity (see _addLinkedItem)
+    async _buildShapesUrl(shacl_file_location, extra_content = "") {
         try {
             const shaclContent = await fetch(shacl_file_location).then(res => res.text());
             const combinedIndexContent = await this._readCombinedIndexes();
-            const blob = new Blob([shaclContent + '\n' + combinedIndexContent], { type: 'text/turtle' });
+            const blob = new Blob([shaclContent + '\n' + combinedIndexContent + '\n' + (extra_content ?? "")], { type: 'text/turtle' });
             return URL.createObjectURL(blob);
         } catch (error) {
             console.error('Failed to append indexes to SHACL file:', error);
@@ -2037,45 +2110,302 @@ export default class ADWLMEntityEditor extends LitElement {
         };
     }
 
-    // Saves the entity prepared by _addLinkedItem, after the edited one (saves are queued)
+    // Saves the entities prepared for the edited one, after it (saves are queued):
+    // the linked entity of _addLinkedItem and the related entities of _changeFormVariant
     _saveLinkedItem(entity_to_edit) {
-        const item = entity_to_edit?.pending_linked_entity;
-        if (!item) return;
+        if (!entity_to_edit) return;
 
-        this.dispatchEvent(new CustomEvent("adwlm-entity-editor:linked-entity-to-save", {
-            detail: {
-                entity_iri: item.entity_iri,
-                rdf_contents: item.rdf_contents,
-                path: item.path,
-                isQuickAdd: true,
-            },
-            bubbles: true,
-            composed: true,
-        }));
+        const pending = [
+            entity_to_edit.pending_linked_entity,
+            ...(entity_to_edit.pending_related_entities ?? []),
+        ].filter(Boolean);
+
+        for (const item of pending) {
+            this.dispatchEvent(new CustomEvent("adwlm-entity-editor:linked-entity-to-save", {
+                detail: {
+                    entity_iri: item.entity_iri,
+                    rdf_contents: item.rdf_contents,
+                    path: item.path,
+                    isQuickAdd: true,
+                },
+                bubbles: true,
+                composed: true,
+            }));
+        }
 
         entity_to_edit.pending_linked_entity = null;
+        entity_to_edit.pending_related_entities = null;
     }
 
-    // Keeps the rdf:type of the form variant, in case the form drops it on serializing
+    // Keeps the rdf:type of the form variant, in case the form drops it on serializing,
+    // and removes the type of another variant (after the variant was changed)
     _ensureVariantType(rdf_output) {
         const variant_type = this.entity_to_edit?.form_variant;
         if (!variant_type || !this._getVariantDefinition(this.entity_to_edit.entity_type, variant_type)) {
             return rdf_output;
         }
 
-        const entity_iri = this.entity_to_edit.entity_iri;
-        let has_type = false;
+        return this._setVariantType(rdf_output, this.entity_to_edit.entity_iri, this.entity_to_edit.entity_type, variant_type);
+    }
+
+    /**
+     * Turtle with <entity_iri> a <variant_type>, and without the types of the other variants
+     * of entity_type. The original text is kept when only the type has to be added.
+     */
+    _setVariantType(turtle, entity_iri, entity_type, variant_type) {
+        const variant_types = new Set(
+            (this.entity_type_definitions?.find(definition => definition.type === entity_type)?.variants ?? [])
+                .map(variant => variant.type)
+        );
+
         let store;
         try {
-            store = loadTurtle(rdf_output);
-            has_type = objectValues(store, entity_iri, RDF_TYPE).includes(variant_type);
+            store = loadTurtle(turtle);
+            const types = objectValues(store, entity_iri, RDF_TYPE);
+            const to_remove = types.filter(type => variant_types.has(type) && type !== variant_type);
+            const has_type = types.includes(variant_type);
+
+            if (to_remove.length === 0) {
+                return has_type ? turtle : `${turtle}\n<${entity_iri}> a <${variant_type}> .\n`;
+            }
+
+            // another variant is replaced: rewrite the content
+            store.update(
+                to_remove.map(type => `DELETE DATA { <${entity_iri}> <${RDF_TYPE}> <${type}> } ;`).join("\n")
+                + `\nINSERT DATA { <${entity_iri}> <${RDF_TYPE}> <${variant_type}> }`
+            );
+            return storeToTurtle(store);
         } catch (error) {
-            console.warn("Could not check variant type:", error);
+            console.error("Could not set variant type:", error);
+            return `${turtle}\n<${entity_iri}> a <${variant_type}> .\n`;
         } finally {
             store?.free?.();
         }
+    }
 
-        return has_type ? rdf_output : `${rdf_output}\n<${entity_iri}> a <${variant_type}> .\n`;
+    /**
+     * Variant of entity_type that belongs to variant, from melod_ui:creates_linked_entity:
+     * the linked variant of variant, or a variant of entity_type that links to variant
+     * (e.g. Manuscript -> ManuscriptItem, Print -> PrintItem). Null if there is none.
+     */
+    _getPartnerVariant(variant, entity_type) {
+        const linked = this._findVariantByType(variant.creates_linked_entity);
+        if (linked && linked.definition.type === entity_type) {
+            return linked.variant;
+        }
+        return this.entity_type_definitions
+            ?.find(definition => definition.type === entity_type)
+            ?.variants?.find(candidate => candidate.creates_linked_entity === variant.type) ?? null;
+    }
+
+    // Reloads the shapes of the main form (e.g. after the form variant changed), keeping values
+    async _reloadEditorForm(values) {
+        const editor = this.editor;
+        const openStates = this._getCollapsibleOpenStates(editor);
+        editor.addEventListener("ready", () => {
+            this._restoreCollapsibleOpenStates(editor, openStates);
+        }, { once: true });
+
+        const shacl_file_location = this._get_shacl_file_location();
+        const config = await this._getRepoConfig().catch(() => null);
+        // like _loadNewEntity: indexes are only appended with a datasetBaseUrl
+        const shapesUrl = config?.datasetBaseUrl
+            ? await this._buildShapesUrl(shacl_file_location, this.entity_to_edit.extra_shapes_content)
+            : shacl_file_location;
+
+        editor.dataset.shapesUrl = shapesUrl;
+        editor.dataset.values = values;
+        this.entity_to_edit.shapesUrl = shapesUrl;
+    }
+
+    // Related entities in the indexes (skos:related, both directions), as [{ iri, entity_type, label }]
+    async _readRelatedEntities(entity_iri) {
+        await oxigraphReady;
+        let store;
+        try {
+            store = loadTurtle(await this._readCombinedIndexes());
+            const bindings = store.query(`
+                select ?iri ?type ?label where {
+                    { ?iri <${SKOS_RELATED}> <${entity_iri}> } union { <${entity_iri}> <${SKOS_RELATED}> ?iri }
+                    ?iri a ?type .
+                    optional { ?iri <${SKOS_PREF_LABEL}> ?label }
+                }
+            `);
+
+            const related = new Map();
+            for (const binding of bindings) {
+                const iri = binding.get("iri").value;
+                // index types are "<entity type>Entity", like in _showQuickAddDialog
+                const entity_type = binding.get("type").value.replace(/Entity$/, '');
+                if (iri === entity_iri || related.has(iri)) continue;
+                if (!this.entity_type_definitions?.some(definition => definition.type === entity_type)) continue;
+                related.set(iri, { iri, entity_type, label: binding.get("label")?.value || iri });
+            }
+            return [...related.values()];
+        } catch (error) {
+            console.error("Failed to read related entities:", error);
+            return [];
+        } finally {
+            store?.free?.();
+        }
+    }
+
+    // Label of an entity in the indexes, or its IRI
+    async _readIndexLabel(entity_iri) {
+        await oxigraphReady;
+        let store;
+        try {
+            store = loadTurtle(await this._readCombinedIndexes());
+            return objectValues(store, entity_iri, SKOS_PREF_LABEL)[0] || entity_iri;
+        } catch (error) {
+            return entity_iri;
+        } finally {
+            store?.free?.();
+        }
+    }
+
+    /**
+     * Changes the form variant of the open entity (heading menu): asks for confirmation,
+     * offers to set the matching variant on related entities (saved with the next save),
+     * switches the form to the variant's shapes and keeps the values.
+     */
+    async _changeFormVariant(new_variant_type) {
+        const entity = this.entity_to_edit;
+        if (!entity || entity.form_variant === new_variant_type) return;
+
+        const new_variant = this._getVariantDefinition(entity.entity_type, new_variant_type);
+        if (!new_variant) return;
+
+        const filesystem = filesystemService.getInstance();
+
+        // related entities whose entity type has a matching variant
+        const candidates = [];
+        for (const related of await this._readRelatedEntities(entity.entity_iri)) {
+            const partner = this._getPartnerVariant(new_variant, related.entity_type);
+            if (!partner) continue;
+
+            const path = `${iriToEntityPath(related.iri)}.ttl`;
+            let contents = "";
+            try {
+                contents = await filesystem.read_file(this._selected_repository_path, path);
+            } catch (error) {
+                console.warn("Related entity file not found:", path, error);
+            }
+            if (!contents || contents.trim() === "") continue;
+
+            const current_variant = this._detectFormVariant(related.entity_type, related.iri, contents);
+            candidates.push({ ...related, path, contents, partner, current_variant });
+        }
+
+        const selected = await this._confirmVariantChange(entity, new_variant, candidates);
+        if (!selected) return;
+
+        // the open entity: new type, new form, values kept
+        const values = this._setVariantType(this.editor.serialize(), entity.entity_iri, entity.entity_type, new_variant.type);
+        entity.form_variant = new_variant.type;
+        await this._reloadEditorForm(values);
+
+        // the related entities: saved with the next save (see _saveLinkedItem)
+        entity.pending_related_entities = selected.map(candidate => ({
+            entity_iri: candidate.iri,
+            path: candidate.path,
+            rdf_contents: this._setVariantType(candidate.contents, candidate.iri, candidate.entity_type, candidate.partner.type),
+        }));
+
+        this._hasUnsavedChanges = true;
+        this.requestUpdate();
+    }
+
+    /**
+     * Confirmation dialog for _changeFormVariant. Resolves to the chosen related entities
+     * (possibly none), or null when cancelled - then nothing is changed.
+     */
+    async _confirmVariantChange(entity, new_variant, candidates) {
+        await customElements.whenDefined('sl-dialog');
+
+        const de = this.ui_language === "de";
+        const current_name = this._getEntityName(entity.entity_type, entity.form_variant);
+        const label = await this._readIndexLabel(entity.entity_iri);
+        const variantName = (related) =>
+            this._getEntityName(related.entity_type, related.current_variant);
+
+        return new Promise((resolve) => {
+            let result = null;
+
+            const dialog = document.createElement('sl-dialog');
+            dialog.label = de ? 'Typ ändern' : 'Change type';
+            dialog.style.setProperty('--width', '40rem');
+
+            const question = document.createElement('p');
+            question.textContent = de
+                ? `Soll der Typ von „${label}“ wirklich von „${current_name}“ auf „${new_variant.name}“ geändert werden?`
+                : `Do you really want to change the type of "${label}" from "${current_name}" to "${new_variant.name}"?`;
+            dialog.append(question);
+
+            if (entity.form_variant) {
+                const warning = document.createElement('sl-alert');
+                warning.variant = 'warning';
+                warning.open = true;
+                warning.innerHTML = `<sl-icon slot="icon" name="exclamation-triangle"></sl-icon>`;
+                warning.append(de
+                    ? `Der bisherige Typ „${current_name}“ wird entfernt. Felder, die das Formular „${new_variant.name}“ nicht kennt, gehen beim Speichern verloren.`
+                    : `The current type "${current_name}" is removed. Fields that the form "${new_variant.name}" does not know are lost when saving.`);
+                dialog.append(warning);
+            }
+
+            const checkboxes = [];
+            const relatedHeading = document.createElement('p');
+            relatedHeading.style.marginTop = '1rem';
+            if (candidates.length === 0) {
+                relatedHeading.textContent = de
+                    ? 'Es gibt keine verbundenen Entitäten, deren Typ angepasst werden kann.'
+                    : 'There are no related entities whose type can be adjusted.';
+                dialog.append(relatedHeading);
+            } else {
+                relatedHeading.textContent = de
+                    ? 'Typ der verbundenen Entitäten ebenfalls anpassen (wird beim Speichern übernommen):'
+                    : 'Also adjust the type of related entities (applied when saving):';
+                dialog.append(relatedHeading);
+
+                for (const candidate of candidates) {
+                    const checkbox = document.createElement('sl-checkbox');
+                    const done = candidate.current_variant === candidate.partner.type;
+                    checkbox.checked = !done;
+                    checkbox.disabled = done;
+                    checkbox.style.display = 'block';
+                    checkbox.style.marginBottom = '0.5rem';
+                    checkbox.textContent = `${candidate.label}: ${variantName(candidate)} → ${candidate.partner.name}`;
+                    checkboxes.push({ checkbox, candidate });
+                    dialog.append(checkbox);
+                }
+            }
+
+            const cancelButton = document.createElement('sl-button');
+            cancelButton.variant = 'neutral';
+            cancelButton.textContent = de ? 'Abbrechen' : 'Cancel';
+            cancelButton.slot = 'footer';
+            cancelButton.addEventListener('click', () => dialog.hide());
+
+            const confirmButton = document.createElement('sl-button');
+            confirmButton.variant = 'primary';
+            confirmButton.textContent = de ? 'Typ ändern' : 'Change type';
+            confirmButton.slot = 'footer';
+            confirmButton.addEventListener('click', () => {
+                result = checkboxes
+                    .filter(({ checkbox }) => checkbox.checked && !checkbox.disabled)
+                    .map(({ candidate }) => candidate);
+                dialog.hide();
+            });
+
+            dialog.append(cancelButton, confirmButton);
+            dialog.addEventListener('sl-after-hide', (event) => {
+                if (event.target !== dialog) return;
+                dialog.remove();
+                resolve(result);
+            });
+            document.body.append(dialog);
+            dialog.show();
+        });
     }
 
     // Reads the metadata the new incipit gets from the form it is linked in
