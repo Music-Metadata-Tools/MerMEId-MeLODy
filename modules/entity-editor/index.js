@@ -22,7 +22,7 @@ import {
     prepareIncipitMei,
 } from "../services/incipit-service.js";
 import init_oxigraph, * as oxigraph from "#oxigraph";
-await init_oxigraph();
+const oxigraphReady = init_oxigraph();
 
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const MELOD = "https://lod.academy/melod/vocab/ontology#";
@@ -446,7 +446,8 @@ export default class ADWLMEntityEditor extends LitElement {
             );
 
             let entity_type = this._detectEntityType(relativePath);
-            const form_variant = this._detectFormVariant(entity_type, subject, ttl);
+            await oxigraphReady;
+            const form_variant = this._detectFormVariant(entity_type, iri, ttl);
             const shapeUrl = await this._getShapeForPath(entity_type, form_variant);
 
             this._sidePanelIncipit = null;
@@ -1395,13 +1396,7 @@ export default class ADWLMEntityEditor extends LitElement {
             
             
             let entity_type_definition = this.entity_type_definitions.filter(item => item.type === entity_type)[0];
-            let entity_folder_name = entity_type_definition.folder_name;
-            let entity_id = this._generate_entity_id();
-            const config = await this._getRepoConfig();
-            const domain = getProjectDomain(config);
-            let entity_id_prefix = config?.IDprefix?.[entity_folder_name] || '';
-            let entity_path = `${entity_folder_name}/${entity_id_prefix}${entity_id}.ttl`;
-            let entity_iri = `${domain}${entity_folder_name}/${entity_id_prefix}${entity_id}`;
+            let { entity_iri, entity_path } = await this._mintEntity(entity_type_definition.folder_name);
 
             let entity_to_edit = {
                 contents: "",
@@ -1592,13 +1587,8 @@ export default class ADWLMEntityEditor extends LitElement {
             return;
         }
 
-        const config = await this._getRepoConfig().catch(() => null);
-        const domain = getProjectDomain(config);
         let entity_folder_name = typeDef?.folder_name;
-        let entity_id_prefix = config?.IDprefix?.[entity_folder_name] || '';
-        const entity_id = this._generate_entity_id();
-        const entity_path = `${entity_folder_name}/${entity_id_prefix}${entity_id}.ttl`;
-        const entity_iri = `${domain}${entity_folder_name}/${entity_id_prefix}${entity_id}`;
+        const { entity_iri, entity_path } = await this._mintEntity(entity_folder_name);
 
         let entity_type = this._detectEntityType(entity_folder_name);
 
@@ -1668,7 +1658,7 @@ export default class ADWLMEntityEditor extends LitElement {
     // New entity IRI and file path in the given folder
     async _mintEntity(entity_folder_name) {
         const config = await this._getRepoConfig().catch(() => null);
-        const domain = config?.projectDomain ?? 'urn:uuid:';
+        const domain = getProjectDomain(config);
         const entity_id_prefix = config?.IDprefix?.[entity_folder_name] || '';
         const entity_id = this._generate_entity_id();
 
@@ -1703,6 +1693,7 @@ export default class ADWLMEntityEditor extends LitElement {
 
     // Entities of a type in the indexes, as [{ iri, label }] sorted by label
     async _readIndexEntities(type_iri) {
+        await oxigraphReady;
         let store;
         try {
             store = loadTurtle(await this._readCombinedIndexes());
@@ -1746,16 +1737,13 @@ export default class ADWLMEntityEditor extends LitElement {
     // else the entity's label in the indexes
     async _lookupValue(entity_iri, paths) {
         if (!entity_iri) return "";
+        await oxigraphReady;
         if (!this._lookupCache) this._lookupCache = new Map();
         const cache_key = `${entity_iri} ${paths.join(" ")}`;
         if (this._lookupCache.has(cache_key)) return this._lookupCache.get(cache_key);
 
         const filesystem = filesystemService.getInstance();
-        const config = await this._getRepoConfig().catch(() => null);
-        const domain = config?.projectDomain ?? 'urn:uuid:';
-        const relative_path = entity_iri.startsWith(domain)
-            ? entity_iri.slice(domain.length)
-            : entity_iri.split('/').slice(-2).join('/');
+        const relative_path = iriToEntityPath(entity_iri);
 
         let value = "";
         let store;
@@ -1816,6 +1804,7 @@ export default class ADWLMEntityEditor extends LitElement {
             customElements.whenDefined('shacl-form'),
         ]);
 
+        await oxigraphReady;
         const preselection = variant.preselection;
         const shapesUrl = await this._buildShapesUrl(preselection.shacl_file_location);
         const subject_iri = 'urn:uuid:preselection';
