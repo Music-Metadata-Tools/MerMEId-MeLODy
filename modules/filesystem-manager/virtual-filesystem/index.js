@@ -6,7 +6,14 @@ import { createProvider, ensureDir, pushViaApi, mapWithConcurrency } from "../ap
 import FSADirectoryFilesystem from "./fsa-directory-filesystem.js";
 import OPFSDirectoryFilesystem from "./opfs-directory-filesystem.js";
 import LocalRepositoryStore from "./local-repository-store.js";
-await init_oxigraph();
+import { isTrackedFilePath } from "../../services/tracked-files.js";
+
+const CONFIG_PATH = "configuration/config.json";
+// Pushing config.json to this branch starts the data repo pipeline that changes the project domain on main.
+const PROJECT_DOMAIN_BRANCH = "melody/project-domain";
+const PIPELINE_POLL_MS = 10 * 1000;
+const PIPELINE_TIMEOUT_MS = 30 * 60 * 1000;
+export const oxigraphReady = init_oxigraph();
 
 export default class ADWLMVirtualFilesystem {
     // CORS PROXY REMNANT (pending deletion)
@@ -598,7 +605,7 @@ export default class ADWLMVirtualFilesystem {
         const dir = this._get_dir_for_repository(repository_path);
 
         // Also called with bare directory names, which are not tracked in .dirty.json.
-        const is_tracked_path = file_relative_path.includes("/") && file_relative_path.endsWith(".ttl");
+        const is_tracked_path = isTrackedFilePath(file_relative_path);
         let dirty = {};
 
         if (is_tracked_path) {
@@ -714,6 +721,77 @@ export default class ADWLMVirtualFilesystem {
         } catch (error) {
             console.error('Error saving file:', error);
             throw new Error(`Failed to save file: ${error.message}`);
+        }
+    }
+
+    // Reason why the project domain cannot be changed right now, or null.
+    async get_project_domain_lock_reason(repository_path) {
+        if (!await this.has_remote(repository_path)) {
+            return "Only possible for repositories with a remote.";
+        }
+        const fs = this._get_fs_for_repository(repository_path);
+        const dir = this._get_dir_for_repository(repository_path);
+        const branch = await git.getConfig({ fs, dir, path: "branch.name" });
+        if (branch !== "main") {
+            return `Only possible on branch main (current: ${branch}).`;
+        }
+        // Indexes are not shared (hidden in the staging list); the pipeline rewrites them and the pull overwrites them.
+        const staged = (await this.list_staged_files(repository_path)).filter(path => !path.startsWith("indexes/"));
+        if (staged.length > 0) {
+            return "Share your local changes first.";
+        }
+        return null;
+    }
+
+    // Pushes config.json to PROJECT_DOMAIN_BRANCH; the pipeline then rewrites all IRIs and pushes them to main.
+    // Resolves on pipeline success. On pipeline failure or timeout the branch is deleted, main stays unchanged.
+    // onStatus(status) reports pending | running | success | failed.
+    async change_project_domain(repository_path, config_contents, domain, { onStatus = () => {} } = {}) {
+        const fs = this._get_fs_for_repository(repository_path);
+        const dir = this._get_dir_for_repository(repository_path);
+        const { token } = await this._get_credentials_for_repository(fs, dir);
+        const provider = createProvider(await this._get_push_pull_url(fs, dir), token);
+
+        let commit;
+        try {
+            commit = await provider.pushFilesToNewBranch("main", PROJECT_DOMAIN_BRANCH,
+                [{ path: CONFIG_PATH, content: config_contents }], `Change project domain to ${domain}`);
+        } catch (error) {
+            if (error.status === 400 || error.status === 422) {
+                throw new Error(`Branch ${PROJECT_DOMAIN_BRANCH} already exists: a project domain change is running or a previous one was interrupted. Wait for it or delete the branch in the remote repository. (${error.message})`);
+            }
+            throw error;
+        }
+
+        const deadline = Date.now() + PIPELINE_TIMEOUT_MS;
+        let status = "pending";
+        while (true) {
+            try {
+                status = await provider.getPipelineStatus(commit.id);
+                onStatus(status);
+            } catch (error) {
+                // Without read access the pipeline keeps running, so the branch is left to it.
+                if ([401, 403, 404].includes(error.status)) {
+                    throw new Error(`Cannot read the pipeline status (${error.status}), the access token may lack the right to read pipelines/actions. Check the pipeline in the remote repository and synchronize afterwards.`);
+                }
+                console.warn("Reading the pipeline status failed, retrying:", error);
+            }
+            if (status === "success") {
+                // A pipeline without the central domain job also succeeds, but changes nothing.
+                const [main_config] = await provider.fetchFilesByPath([CONFIG_PATH], "main");
+                if (JSON.parse(main_config.content ?? "{}").projectDomain === JSON.parse(config_contents).projectDomain) {
+                    return;
+                }
+                await provider.deleteBranch(PROJECT_DOMAIN_BRANCH).catch((error) => console.error(error));
+                throw new Error("The pipeline finished, but the project domain was not changed. Does this repository use the central MerMEId MeLODy pipeline?");
+            }
+            if (status === "failed" || Date.now() > deadline) {
+                await provider.deleteBranch(PROJECT_DOMAIN_BRANCH).catch((error) => console.error(error));
+                throw new Error(status === "failed"
+                    ? "The pipeline changing the project domain failed. Nothing was changed."
+                    : "The pipeline did not finish within 30 minutes. Nothing was changed.");
+            }
+            await new Promise((resolve) => setTimeout(resolve, PIPELINE_POLL_MS));
         }
     }
 
@@ -1086,10 +1164,10 @@ export default class ADWLMVirtualFilesystem {
         // filesystem-manager/index.js also mixes bare directory names in
         // (folder checkboxes) - those have no content, keep only real files.
         let directory_paths = paths_to_push.filter(path =>
-            !path.endsWith("-deleted") && !(path.includes("/") && path.endsWith(".ttl"))
+            !path.endsWith("-deleted") && !isTrackedFilePath(path)
         );
         let changed_paths = paths_to_push.filter(path =>
-            !path.endsWith("-deleted") && path.includes("/") && path.endsWith(".ttl")
+            !path.endsWith("-deleted") && isTrackedFilePath(path)
         );
 
         return { changed_paths, deleted_paths, directory_paths };
@@ -1574,7 +1652,6 @@ export default class ADWLMVirtualFilesystem {
             //     }
             // }
             // await this.pfs.writeFile(`${repository_path}/.snapshot.json`, JSON.stringify(snapshot), "utf8");
-
             const dirty = await this._readDirtySet(repository_path);
             let snapshot = {};
             try {
@@ -1806,7 +1883,7 @@ export default class ADWLMVirtualFilesystem {
         const fs = this._get_fs_for_repository(repository_path);
         const dir = this._get_dir_for_repository(repository_path);
         let plain_path = file_relative_path.replace(/-deleted$/, "");
-        if (!plain_path.includes("/") || !plain_path.endsWith(".ttl")) {
+        if (!isTrackedFilePath(plain_path)) {
             return true;
         }
 
@@ -2078,18 +2155,13 @@ export default class ADWLMVirtualFilesystem {
 
     async _executeSparqlQuery(rdfContent, sparqlQuery) {
         try {
+            await oxigraphReady;
 
             this.store = new oxigraph.Store();
 
             await this.store.load(rdfContent, { format: 'text/turtle' });
 
-            let result = await this.store.query(sparqlQuery, { type: 'construct', format: 'text/turtle' });
-
-            if (result === null) {
-                console.warn("SPARQL query returned null result");
-                return '';
-            }
-            result = this._triplesToTurtle(result.toString({ format: 'text/turtle' }));
+            const result = this.store.query(sparqlQuery, { results_format: 'application/n-triples' });
 
             return result || '';
 
@@ -2101,6 +2173,7 @@ export default class ADWLMVirtualFilesystem {
 
     async _executeSparqlUpdate(existingIndexContent, updateContent, is_deleted=false) {
         try {
+            await oxigraphReady;
 
             this.entity_store = new oxigraph.Store();
             this.index_store = new oxigraph.Store();
@@ -2119,8 +2192,7 @@ export default class ADWLMVirtualFilesystem {
 
             await this.index_store.update(updateQuery);
 
-            let result = this.index_store.query("CONSTRUCT { ?s ?p ?o . } WHERE { ?s ?p ?o . }", { format: 'text/turtle' });
-            result = this._triplesToTurtle(result.toString({ format: 'text/turtle' }));
+            let result = this.index_store.query("CONSTRUCT { ?s ?p ?o . } WHERE { ?s ?p ?o . }", { results_format: 'application/n-triples' });
 
             if (is_deleted===false) {
                 result = updateContent + '\n' + result;
@@ -2133,20 +2205,5 @@ export default class ADWLMVirtualFilesystem {
             console.error('Error executing SPARQL update with Oxygraph:', error);
             return existingIndexContent; 
         }
-    }
-
-    _triplesToTurtle(triples) {
-        let turtle = triples
-            .replace(/>,/g, '> .\n')
-            .replace(/<http/g, '<http')
-            .replace(/,<urn/g, '.\n<urn')
-            .replace(/,<http/g, '.\n<http')
-            .trim();
-
-        if (turtle.length > 0 && !turtle.endsWith('.')) {
-            turtle = turtle + `.`;
-        }
-
-        return turtle;
     }
 }

@@ -1,6 +1,26 @@
 import { LitElement, html, css } from "https://cdn.jsdelivr.net/npm/lit/+esm";
 import "./entity-types-dialog/index.js";
+import "../incipit-view/index.js";
 import { filesystemService } from "../services/filesystem-service.js";
+import { getProjectDomain, iriToEntityPath } from "../services/project-domain.js";
+import {
+    INCIPITS_FOLDER,
+    INCIPITS_INDEX,
+    INCIPIT_ENTITY_TYPE,
+    applyIncipitMetadata,
+    buildIncipitIndexEntry,
+    extractIncipitMetadataFromExpression,
+    findLinkingExpression,
+    getIncipitFilename,
+    getIncipitMetadataFromLinkingExpression,
+    getUniqueIncipitFilename,
+    parseIncipitMetadata,
+    readIncipitFile,
+    sanitizeIncipitFilename,
+    saveIncipitFile,
+    updateIncipitIndex,
+    prepareIncipitMei,
+} from "../services/incipit-service.js";
 import init_oxigraph, * as oxigraph from "#oxigraph";
 await init_oxigraph();
 
@@ -156,7 +176,7 @@ const styles =
             left: 120px;
 
             min-width: 300px;
-            max-width: 600px;
+            max-width: 900px;
 
             max-height: 80vh;
             overflow: hidden;
@@ -200,6 +220,18 @@ const styles =
             min-height: auto;
             height: auto;
             max-height: none;
+        }
+
+        .form-container.incipit shacl-form {
+            display: none;
+        }
+
+        adwlm-incipit-view[mode="editor"] {
+            padding: 1rem;
+        }
+
+        .incipit-error {
+            color: var(--sl-color-danger-600);
         }
     `;
 
@@ -246,9 +278,17 @@ export default class ADWLMEntityEditor extends LitElement {
             type: Boolean, 
             state: true 
         },
-        _sidePanelEntity: { 
-            type: Object, 
-            state: true 
+        _sidePanelEntity: {
+            type: Object,
+            state: true
+        },
+        _sidePanelIncipit: {
+            type: Object,
+            state: true
+        },
+        _incipit: {
+            type: Object,
+            state: true
         },
     };
 
@@ -355,7 +395,7 @@ export default class ADWLMEntityEditor extends LitElement {
         if (changedProperties.has('_cachedConfig')) {
             if (this._cachedConfig != null) {
             this.dispatchEvent(new CustomEvent("adwlm-entity-editor:cached-config", {
-                "detail": { datasetBaseUrl: this._cachedConfig.datasetBaseUrl , projectDomain: this._cachedConfig.projectDomain },
+                "detail": { datasetBaseUrl: this._cachedConfig.datasetBaseUrl , projectDomain: getProjectDomain(this._cachedConfig) },
                 "bubbles": true,
                 "composed": true,
             }));
@@ -368,8 +408,11 @@ export default class ADWLMEntityEditor extends LitElement {
 
             const path = event.composedPath();
 
-            const link = path.find(el => 
-                el instanceof HTMLAnchorElement && el.classList.contains("uuid")
+            // Internal entity links: class "uuid" (urn:uuid:) or projectDomain prefix
+            const domain = getProjectDomain(this._cachedConfig);
+            const link = path.find(el =>
+                el instanceof HTMLAnchorElement
+                && (el.classList.contains("uuid") || el.getAttribute("href")?.startsWith(domain))
             );
 
             if (!link) return;
@@ -380,14 +423,20 @@ export default class ADWLMEntityEditor extends LitElement {
 
             if (!href) return;
 
-            // dein # Fix
-            const clean = href.replace(/^#?urn:uuid:/, "");
-
-            await this._openSidePanel(clean);
+            // urn:uuid: links have a leading "#"
+            const iri = href.replace(/^#/, "");
+            await this._openSidePanel(iri);
         });
     }
 
-    async _openSidePanel(relativePath) {
+    async _openSidePanel(iri) {
+        const relativePath = iriToEntityPath(iri);
+
+        if (relativePath.startsWith(`${INCIPITS_FOLDER}/`)) {
+            await this._openIncipitPanel(iri);
+            return;
+        }
+
         try {
             const filesystem = filesystemService.getInstance();
 
@@ -396,14 +445,15 @@ export default class ADWLMEntityEditor extends LitElement {
                 `${relativePath}.ttl`
             );
 
-            const subject = `urn:uuid:${relativePath}`;
             let entity_type = this._detectEntityType(relativePath);
             const form_variant = this._detectFormVariant(entity_type, subject, ttl);
             const shapeUrl = await this._getShapeForPath(entity_type, form_variant);
 
+            this._sidePanelIncipit = null;
             this._sidePanelEntity = {
                 values: ttl,
-                subject,
+                subject: iri,
+                relativePath,
                 shapesUrl: shapeUrl,
                 entity_type,
                 form_variant
@@ -416,9 +466,34 @@ export default class ADWLMEntityEditor extends LitElement {
         }
     }
 
+    // Incipits are MEI files in the repository's incipits folder. The entity IRI is mapped
+    // to the file name via skos:prefLabel in indexes/incipits.ttl and rendered with Verovio.
+    async _openIncipitPanel(subject) {
+        this._sidePanelEntity = null;
+        this._sidePanelIncipit = { subject, filename: null, mei: null, error: null };
+        this._sidePanelOpen = true;
+
+        try {
+            const filename = await getIncipitFilename(this._selected_repository_path, subject);
+            if (!filename) {
+                throw new Error(`No file name found for ${subject} in ${INCIPITS_INDEX}`);
+            }
+            const mei = await readIncipitFile(this._selected_repository_path, filename);
+
+            // Ignore the result if another entity was opened in the meantime
+            if (this._sidePanelIncipit?.subject !== subject) return;
+            this._sidePanelIncipit = { ...this._sidePanelIncipit, filename, mei };
+        } catch (err) {
+            console.error("Incipit load error:", err);
+            if (this._sidePanelIncipit?.subject !== subject) return;
+            this._sidePanelIncipit = { ...this._sidePanelIncipit, error: err.message ?? String(err) };
+        }
+    }
+
     _closeSidePanel() {
         this._sidePanelOpen = false;
         this._sidePanelEntity = null;
+        this._sidePanelIncipit = null;
     }
 
     // Form variant (melod_ui:EntityVariant) of an entity type, or null
@@ -515,7 +590,7 @@ export default class ADWLMEntityEditor extends LitElement {
     _openInEditor() {
         if (!this._sidePanelEntity) return;
 
-        const path = this._sidePanelEntity.subject.replace("urn:uuid:", "");
+        const path = this._sidePanelEntity.relativePath;
 
         let filename = `${path}.ttl`;
 
@@ -535,6 +610,15 @@ export default class ADWLMEntityEditor extends LitElement {
         }));
 
         this._closeSidePanel();
+    }
+
+    async _openIncipitInEditor() {
+        const filename = this._sidePanelIncipit?.filename;
+        if (!filename) return;
+
+        this._closeSidePanel();
+        const filesystemManager = document.querySelector("adwlm-filesystem-manager");
+        await filesystemManager?.selectEntityInTree?.(`${INCIPITS_FOLDER}/${filename}`);
     }
 
     _detectEntityType(path) {
@@ -580,8 +664,146 @@ export default class ADWLMEntityEditor extends LitElement {
         });
     }
 
+    // Switches the renderer section between incipits and RDF entities: incipits get the incipit
+    // view in the preview tab instead of the SHACL preview, and the RDF tab is disabled.
+    _setRendererIncipitMode(incipit) {
+        const tabGroup = document.querySelector("section#renderer sl-tab-group");
+        const rdfTab = tabGroup?.querySelector("sl-tab[panel='rdf-output']");
+        const shaclPreview = document.querySelector("section#renderer sl-tab-panel[name='html-output'] shacl-form");
+        const incipitPreview = document.querySelector("section#renderer adwlm-incipit-view#incipit-preview");
+
+        if (incipitPreview) {
+            incipitPreview.hidden = !incipit;
+            incipitPreview.mei = incipit?.mei ?? "";
+            incipitPreview.filename = incipit?.filename ?? "";
+            incipitPreview.iri = incipit?.iri ?? "";
+        }
+        if (shaclPreview) {
+            shaclPreview.hidden = Boolean(incipit);
+        }
+        if (rdfTab) {
+            rdfTab.disabled = Boolean(incipit);
+            if (incipit && rdfTab.active) {
+                tabGroup.show("html-output");
+            }
+        }
+    }
+
+    async _loadIncipit(entity_to_edit) {
+        let editor = this.renderRoot.querySelector("shacl-form");
+        let shacl_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'html-output'] fieldset shacl-form");
+
+        editor.dataset.values = "";
+        editor.dataset.valuesSubject = "";
+        editor.dataset.shapesUrl = "";
+        shacl_renderer.setAttribute("data-values", "");
+        shacl_renderer.setAttribute("data-values-subject", "");
+        shacl_renderer.setAttribute("data-shapes-url", "");
+
+        this._hasUnsavedChanges = false;
+        this._entity_path = entity_to_edit.path;
+
+        const path = entity_to_edit.path;
+        const filename = path.slice(path.lastIndexOf("/") + 1);
+        const iri = entity_to_edit.entity_iri ?? null;
+        this._incipit = { path, filename, iri, mei: entity_to_edit.contents, linkedExpression: undefined, busy: false };
+        this._setRendererIncipitMode(this._incipit);
+
+        let linkedExpression = null;
+        try {
+            linkedExpression = await findLinkingExpression(this._selected_repository_path, iri);
+        } catch (err) {
+            console.error("Incipit: linking expression lookup failed:", err);
+        }
+        if (this._incipit?.path !== path) return;
+        this._incipit = { ...this._incipit, linkedExpression };
+    }
+
+    async _openLinkedExpression() {
+        const path = this._incipit?.linkedExpression?.path;
+        if (!path) return;
+        const filesystemManager = document.querySelector("adwlm-filesystem-manager");
+        await filesystemManager?.selectEntityInTree?.(path);
+    }
+
+    // "Replace file" in the incipit file view: keeps IRI and file name, takes the metadata from the expression
+    async _replaceIncipitFile(file) {
+        const incipit = this._incipit;
+        if (!incipit || !file) return;
+
+        this._incipit = { ...incipit, busy: true };
+        try {
+            const kind = /\.txt$/i.test(file.name) ? "pae" : "mei";
+            const prepared = await prepareIncipitMei({ kind, content: await file.text() });
+            if (prepared.warning) {
+                this._toast("warning", prepared.warning);
+            }
+
+            let metadata = null;
+            if (incipit.iri) {
+                metadata = await getIncipitMetadataFromLinkingExpression(this._selected_repository_path, incipit.iri);
+            }
+            metadata ??= parseIncipitMetadata(incipit.mei);
+
+            const mei = applyIncipitMetadata(prepared.mei, incipit.iri, { ...metadata, paeCode: prepared.paeCode });
+            await saveIncipitFile(this._selected_repository_path, incipit.filename, mei);
+            if (incipit.iri) {
+                await updateIncipitIndex(this._selected_repository_path, [buildIncipitIndexEntry(incipit.iri, incipit.filename, mei)]);
+            }
+
+            if (this._incipit?.path !== incipit.path) return;
+            this._incipit = { ...this._incipit, mei, busy: false };
+            this.entity_to_edit.contents = mei;
+            this._setRendererIncipitMode(this._incipit);
+
+            const xml_renderer = document.querySelector("section#renderer sl-tab-panel[name='xml-output'] fieldset pre");
+            if (xml_renderer) xml_renderer.innerText = mei;
+
+            this._notifyIncipitFilesChanged();
+            this._toast("success", `${this._t("MEI file replaced", "MEI-Datei ersetzt")}: ${incipit.filename}`);
+        } catch (err) {
+            console.error("Incipit replace failed:", err);
+            if (this._incipit?.path === incipit.path) {
+                this._incipit = { ...this._incipit, busy: false };
+            }
+            this._toast("danger", `${this._t("MEI file could not be replaced", "MEI-Datei konnte nicht ersetzt werden")}: ${err.message ?? err}`);
+        }
+    }
+
+    // Lets the filesystem manager refresh the incipits folder, the staged files and the indexes
+    _notifyIncipitFilesChanged() {
+        document.dispatchEvent(new CustomEvent("adwlm-entity-editor:incipit-files-changed", {
+            bubbles: true,
+            composed: true,
+        }));
+    }
+
+    _t(en, de) {
+        return this.ui_language === "de" ? de : en;
+    }
+
+    _toast(variant, message) {
+        const alert = document.createElement("sl-alert");
+        alert.variant = variant;
+        alert.closable = true;
+        alert.duration = 6000;
+        const icon = document.createElement("sl-icon");
+        icon.slot = "icon";
+        icon.name = variant === "success" ? "check2-circle" : "exclamation-triangle";
+        alert.append(icon, document.createTextNode(message));
+        document.body.append(alert);
+        alert.toast();
+    }
+
     // Add new helper method to handle entity loading
     async _loadNewEntity(entity_to_edit) {
+        if (entity_to_edit.isIncipit) {
+            await this._loadIncipit(entity_to_edit);
+            return;
+        }
+        this._incipit = null;
+        this._setRendererIncipitMode(null);
+
         let editor = this.renderRoot.querySelector("shacl-form");
         let shacl_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'html-output'] fieldset shacl-form");
         let shacl_file_location = this._get_shacl_file_location();
@@ -674,7 +896,8 @@ export default class ADWLMEntityEditor extends LitElement {
         this._init();
         this._sidePanelOpen = false;
         this._sidePanelEntity = null;
-        
+        this._sidePanelIncipit = null;
+
         // Listen for repository selection events
         document.addEventListener('adwlm-filesystem-manager:repository-selected', async (event) => {
             this._selected_repository_path = event.detail.repositoryPath;
@@ -682,6 +905,11 @@ export default class ADWLMEntityEditor extends LitElement {
             // Reset cache
             this._cachedConfig = null;
             const config = await this._getRepoConfig();
+        });
+
+        document.addEventListener('adwlm-repository-settings-dialog:config-changed', async () => {
+            this._cachedConfig = null;
+            await this._getRepoConfig();
         });
 
         document.addEventListener('adwlm-filesystem-manager:item-selected', async (event) => {
@@ -718,7 +946,7 @@ export default class ADWLMEntityEditor extends LitElement {
                                     <sl-icon name="floppy" slot="suffix"></sl-icon>
                                 </sl-button>
                                 <sl-button id="delete-entity" variant="danger" size="small" title="Delete entity"
-                                    ?disabled="${!this.entity_to_edit}">
+                                    ?disabled="${!this.entity_to_edit || this._incipit}">
                                     <span lang="en">Delete</span>
                                     <span lang="de">Löschen</span>
                                     <sl-icon name="file-earmark-minus" slot="suffix"></sl-icon>
@@ -730,7 +958,7 @@ export default class ADWLMEntityEditor extends LitElement {
                             ${this.entity_to_edit ? html`
                                 <div class="header-container">
                                     <h2>
-                                        ${this._getEntityName(this.entity_to_edit.entity_type)}
+                                        ${this._incipit ? 'Incipit' : this._getEntityName(this.entity_to_edit.entity_type)}
                                     </h2>
                                     <div class="iri-container">
                                         <sl-button id="copy-iri" variant="neutral" size="small" title="Copy entity IRI">
@@ -741,8 +969,21 @@ export default class ADWLMEntityEditor extends LitElement {
                                 </div>
                             ` : ''}
                         </div>
-                        <div class="form-container">
+                        <div class="form-container ${this._incipit ? 'incipit' : ''}">
                             <shacl-form lang=${this.ui_language} data-shapes-url="" data-values-subject="" data-shape-subject="" data-collapse="close"></shacl-form>
+                            ${this._incipit ? html`
+                                <adwlm-incipit-view
+                                    mode="editor"
+                                    data-ui-language=${this.ui_language}
+                                    .mei=${this._incipit.mei}
+                                    .filename=${this._incipit.filename}
+                                    .iri=${this._incipit.iri}
+                                    .linkedExpression=${this._incipit.linkedExpression}
+                                    .busy=${this._incipit.busy}
+                                    @adwlm-incipit-view:open-expression=${this._openLinkedExpression}
+                                    @adwlm-incipit-view:replace=${(event) => this._replaceIncipitFile(event.detail.file)}>
+                                </adwlm-incipit-view>
+                            ` : ''}
                         </div>
                     </div>
                 </div>
@@ -757,11 +998,15 @@ export default class ADWLMEntityEditor extends LitElement {
     
                     <div class="entity-window-header" id="entity-window-header">
                         <span>
-                            ${this._getEntityName(this._sidePanelEntity?.entity_type) || 'Linked Entity'}
+                            ${this._sidePanelIncipit
+                                ? 'Incipit'
+                                : this._getEntityName(this._sidePanelEntity?.entity_type) || 'Linked Entity'}
                         </span>
 
                         <div style="display:flex; gap:0.3rem;">
-                            <sl-button size="small" @click=${this._openInEditor}>
+                            <sl-button size="small"
+                                ?disabled=${this._sidePanelIncipit && !this._sidePanelIncipit.filename}
+                                @click=${this._sidePanelIncipit ? this._openIncipitInEditor : this._openInEditor}>
                                 <span lang="en">Edit</span>
                                 <span lang="de">Bearbeiten</span>
                             </sl-button>
@@ -782,6 +1027,7 @@ export default class ADWLMEntityEditor extends LitElement {
                                 data-view>
                             </shacl-form>
                         ` : ''}
+                        ${this._sidePanelIncipit ? this._renderSidePanelIncipit(this._sidePanelIncipit) : ''}
                     </div>
 
                 </div>
@@ -789,6 +1035,20 @@ export default class ADWLMEntityEditor extends LitElement {
             </div>
 
             <adwlm-entity-types-dialog data-ui-language=${this.ui_language}></adwlm-entity-types-dialog>
+        `;
+    }
+
+    _renderSidePanelIncipit(incipit) {
+        if (incipit.error) return html`<div class="incipit-error">${incipit.error}</div>`;
+        if (!incipit.mei) return html`<sl-spinner></sl-spinner>`;
+        return html`
+            <adwlm-incipit-view
+                mode="panel"
+                data-ui-language=${this.ui_language}
+                .mei=${incipit.mei}
+                .filename=${incipit.filename}
+                .iri=${incipit.subject}>
+            </adwlm-incipit-view>
         `;
     }
 
@@ -838,6 +1098,11 @@ export default class ADWLMEntityEditor extends LitElement {
             const path = event.composedPath();
             const sourceEditor = path[0];
             const sourceForm = path.find(el => el instanceof Element && el.localName === "shacl-form");
+            // Incipits are MEI files, so "+" at "Incipit in MEI" uploads a file instead of opening a form
+            if (event.detail?.classIri === INCIPIT_ENTITY_TYPE) {
+                await this._showIncipitUploadDialog(sourceEditor, sourceForm);
+                return;
+            }
             await this._showQuickAddDialog(event.detail, sourceEditor, sourceForm);
         });
 
@@ -1130,7 +1395,13 @@ export default class ADWLMEntityEditor extends LitElement {
             
             
             let entity_type_definition = this.entity_type_definitions.filter(item => item.type === entity_type)[0];
-            let { entity_iri, entity_path } = await this._mintEntity(entity_type_definition.folder_name);
+            let entity_folder_name = entity_type_definition.folder_name;
+            let entity_id = this._generate_entity_id();
+            const config = await this._getRepoConfig();
+            const domain = getProjectDomain(config);
+            let entity_id_prefix = config?.IDprefix?.[entity_folder_name] || '';
+            let entity_path = `${entity_folder_name}/${entity_id_prefix}${entity_id}.ttl`;
+            let entity_iri = `${domain}${entity_folder_name}/${entity_id_prefix}${entity_id}`;
 
             let entity_to_edit = {
                 contents: "",
@@ -1184,6 +1455,8 @@ export default class ADWLMEntityEditor extends LitElement {
 
             this._entity_path = null;
             this.entity_to_edit = null;
+            this._incipit = null;
+            this._setRendererIncipitMode(null);
 
             // Reset unsaved changes state when deleting file
             this._hasUnsavedChanges = false;
@@ -1222,7 +1495,7 @@ export default class ADWLMEntityEditor extends LitElement {
 
         // Open the side-panel preview when the graph-view requests it
         document.addEventListener("adwlm-graph-view:preview-entity", async (event) => {
-            await this._openSidePanel(event.detail.relativePath);
+            await this._openSidePanel(event.detail.iri);
         });
     }
 
@@ -1236,6 +1509,7 @@ export default class ADWLMEntityEditor extends LitElement {
         this._skipNextUpdate = false;
         this._cachedConfig = null;
         this._pendingQuickAdd = null;
+        this._incipit = null;
     }
 
     _applyLanguageVisibility() {
@@ -1318,8 +1592,13 @@ export default class ADWLMEntityEditor extends LitElement {
             return;
         }
 
+        const config = await this._getRepoConfig().catch(() => null);
+        const domain = getProjectDomain(config);
         let entity_folder_name = typeDef?.folder_name;
-        const { entity_iri, entity_path } = await this._mintEntity(entity_folder_name);
+        let entity_id_prefix = config?.IDprefix?.[entity_folder_name] || '';
+        const entity_id = this._generate_entity_id();
+        const entity_path = `${entity_folder_name}/${entity_id_prefix}${entity_id}.ttl`;
+        const entity_iri = `${domain}${entity_folder_name}/${entity_id_prefix}${entity_id}`;
 
         let entity_type = this._detectEntityType(entity_folder_name);
 
@@ -1810,6 +2089,279 @@ export default class ADWLMEntityEditor extends LitElement {
         return has_type ? rdf_output : `${rdf_output}\n<${entity_iri}> a <${variant_type}> .\n`;
     }
 
+    // Reads the metadata the new incipit gets from the form it is linked in
+    async _getIncipitMetadataFromForm(iri, sourceEditor, sourceForm) {
+        const empty = { workTitles: [], expressionTitles: [], incipitTexts: [] };
+        if (!sourceForm) return empty;
+
+        const hadValue = sourceEditor && "value" in sourceEditor.dataset;
+        const previousValue = sourceEditor?.dataset.value;
+        let turtle = "";
+        try {
+            if (sourceEditor) sourceEditor.dataset.value = iri;
+            turtle = sourceForm.serialize();
+        } finally {
+            if (sourceEditor) {
+                if (hadValue) sourceEditor.dataset.value = previousValue;
+                else delete sourceEditor.dataset.value;
+            }
+        }
+
+        const expressionIri = sourceForm.dataset.valuesSubject || this.entity_to_edit?.entity_iri;
+        const metadata = await extractIncipitMetadataFromExpression(turtle, expressionIri, this._selected_repository_path);
+        return metadata.get(iri) ?? empty;
+    }
+
+    // Upload of an MEI incipit from the "+" button at "Incipit in MEI" in an expression.
+    async _showIncipitUploadDialog(sourceEditor = null, sourceForm = null) {
+        await customElements.whenDefined('sl-dialog');
+
+        const closeQuickAdd = () => document.dispatchEvent(new CustomEvent('shacl-form:quick-add-closed'));
+        const repositoryPath = this._selected_repository_path;
+
+        let iri, metadata;
+        try {
+            const config = await this._getRepoConfig().catch(() => null);
+            const domain = getProjectDomain(config);
+            const idPrefix = config?.IDprefix?.[INCIPITS_FOLDER] || '';
+            iri = `${domain}${INCIPITS_FOLDER}/${idPrefix}${this._generate_entity_id()}`;
+            metadata = await this._getIncipitMetadataFromForm(iri, sourceEditor, sourceForm);
+        } catch (err) {
+            console.error('Incipit upload: metadata could not be read from the expression:', err);
+            this._toast('danger', `${this._t('Incipit upload failed', 'Incipit-Upload fehlgeschlagen')}: ${err.message ?? err}`);
+            closeQuickAdd();
+            return;
+        }
+
+        const dialog = document.createElement('sl-dialog');
+        dialog.label = this._t('Upload incipit (MEI)', 'Incipit hochladen (MEI)');
+        dialog.style.setProperty('--width', '60vw');
+
+        const intro = document.createElement('p');
+        intro.style.marginTop = '0';
+        intro.textContent = this._t(
+            'The work title, expression title and incipit text are taken from this expression and written into the meiHead of the file. They are kept up to date when the expression is saved.',
+            'Werktitel, Expression-Titel und Incipit-Text werden aus dieser Expression übernommen und in den meiHead der Datei geschrieben. Beim Speichern der Expression werden sie aktuell gehalten.'
+        );
+
+        // Source: MEI file, .txt file with PAE code, or PAE code typed in
+        const ACCEPT = {
+            mei: '.xml,.mei,application/xml,text/xml',
+            paeFile: '.txt,text/plain',
+        };
+
+        const sourceGroup = document.createElement('sl-radio-group');
+        sourceGroup.label = this._t('Source', 'Quelle');
+        sourceGroup.size = 'small';
+        sourceGroup.value = 'mei';
+        sourceGroup.style.marginBottom = '1rem';
+        for (const [value, en, de] of [
+            ['mei', 'MEI file', 'MEI-Datei'],
+            ['pae-file', 'PAE file (.txt)', 'PAE-Datei (.txt)'],
+            ['pae-input', 'Enter PAE code', 'PAE-Code eingeben'],
+        ]) {
+            const radio = document.createElement('sl-radio-button');
+            radio.value = value;
+            radio.textContent = this._t(en, de);
+            sourceGroup.append(radio);
+        }
+
+        const fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = ACCEPT.mei;
+        fileInput.style.display = 'block';
+        fileInput.style.marginBottom = '1rem';
+
+        const paeInput = document.createElement('sl-textarea');
+        paeInput.label = this._t('PAE code', 'PAE-Code');
+        paeInput.helpText = this._t(
+            'Plaine & Easie code, one field per line or separated by \\n: @clef, @keysig, @timesig and @data. The notation is generated with Verovio.',
+            'Plaine & Easie Code, ein Feld pro Zeile oder getrennt durch \\n: @clef, @keysig, @timesig und @data. Die Notation wird mit Verovio erzeugt.'
+        );
+        paeInput.placeholder = "@clef:G-2\n@keysig:bB\n@timesig:c\n@data:''4D'BG/";
+        paeInput.rows = 5;
+        paeInput.resize = 'auto';
+        paeInput.style.marginBottom = '1rem';
+        paeInput.style.fontFamily = 'monospace';
+        paeInput.style.display = 'none';
+
+        // PAE code generated from an uploaded MEI file (read-only)
+        const paeOutput = document.createElement('sl-textarea');
+        paeOutput.label = this._t('Generated PAE code (written to incipCode)', 'Erzeugter PAE-Code (wird in incipCode geschrieben)');
+        paeOutput.readonly = true;
+        paeOutput.rows = 2;
+        paeOutput.resize = 'auto';
+        paeOutput.size = 'small';
+        paeOutput.style.marginBottom = '1rem';
+        paeOutput.style.display = 'none';
+
+        const filenameInput = document.createElement('sl-input');
+        filenameInput.label = this._t('File name in the incipits folder', 'Dateiname im Ordner incipits');
+        filenameInput.size = 'small';
+        filenameInput.disabled = true;
+        filenameInput.style.marginBottom = '1rem';
+
+        const error = document.createElement('div');
+        error.className = 'incipit-error';
+        error.style.color = 'var(--sl-color-danger-600)';
+        error.style.marginBottom = '1rem';
+
+        const preview = document.createElement('adwlm-incipit-view');
+        preview.mode = 'panel';
+        preview.setAttribute('data-ui-language', this.ui_language);
+        preview.style.display = 'none';
+
+        const cancelButton = document.createElement('sl-button');
+        cancelButton.variant = 'neutral';
+        cancelButton.textContent = this._t('Cancel', 'Abbrechen');
+        cancelButton.slot = 'footer';
+        cancelButton.addEventListener('click', () => dialog.hide());
+
+        const saveButton = document.createElement('sl-button');
+        saveButton.variant = 'primary';
+        saveButton.disabled = true;
+        saveButton.textContent = this._t('Upload', 'Hochladen');
+        saveButton.slot = 'footer';
+
+        let mei = null;
+        // Discards results of conversions that were overtaken by a newer input
+        let processId = 0;
+
+        const resetResult = () => {
+            processId++;
+            mei = null;
+            error.textContent = '';
+            error.style.color = 'var(--sl-color-danger-600)';
+            preview.style.display = 'none';
+            paeOutput.style.display = 'none';
+            paeOutput.value = '';
+            saveButton.disabled = true;
+        };
+
+        // kind: "mei" or "pae"
+        const processSource = async (kind, content, suggestedFilename) => {
+            resetResult();
+            const id = processId;
+            try {
+                const prepared = await prepareIncipitMei({ kind, content });
+                const result = applyIncipitMetadata(prepared.mei, iri, { ...metadata, paeCode: prepared.paeCode });
+                if (id !== processId) return;
+
+                mei = result;
+                if (suggestedFilename && (!filenameInput.value || filenameInput.disabled)) {
+                    filenameInput.value = sanitizeIncipitFilename(suggestedFilename);
+                }
+                filenameInput.disabled = false;
+                if (kind === 'mei' && prepared.paeCode) {
+                    paeOutput.value = prepared.paeCode;
+                    paeOutput.style.display = '';
+                }
+                if (prepared.warning) {
+                    error.style.color = 'var(--sl-color-warning-700)';
+                    error.textContent = prepared.warning;
+                }
+                preview.mei = mei;
+                preview.filename = '';
+                preview.style.display = '';
+                saveButton.disabled = false;
+            } catch (err) {
+                if (id !== processId) return;
+                const label = kind === 'pae'
+                    ? this._t('Invalid PAE code', 'Ungültiger PAE-Code')
+                    : this._t('Invalid MEI file', 'Ungültige MEI-Datei');
+                error.textContent = `${label}: ${err.message ?? err}`;
+            }
+        };
+
+        sourceGroup.addEventListener('sl-change', () => {
+            const source = sourceGroup.value;
+            resetResult();
+            fileInput.value = '';
+            fileInput.accept = source === 'pae-file' ? ACCEPT.paeFile : ACCEPT.mei;
+            fileInput.style.display = source === 'pae-input' ? 'none' : 'block';
+            paeInput.style.display = source === 'pae-input' ? '' : 'none';
+            clearTimeout(paeTimer);
+            filenameInput.value = '';
+            clearFilenameWarning();
+            filenameInput.disabled = source !== 'pae-input';
+            if (source === 'pae-input' && paeInput.value.trim()) {
+                processSource('pae', paeInput.value, null);
+            }
+        });
+
+        fileInput.addEventListener('change', async () => {
+            const file = fileInput.files?.[0];
+            if (!file) {
+                resetResult();
+                return;
+            }
+            const isPae = sourceGroup.value === 'pae-file';
+            // foo.txt -> foo.xml
+            const suggestedFilename = isPae ? file.name.replace(/\.txt$/i, '') + '.xml' : file.name;
+            filenameInput.value = '';
+            processSource(isPae ? 'pae' : 'mei', await file.text(), suggestedFilename);
+        });
+
+        // Warning below the file name field when it is empty on upload
+        const clearFilenameWarning = () => {
+            filenameInput.helpText = '';
+            filenameInput.style.removeProperty('--sl-input-help-text-color');
+        };
+        filenameInput.addEventListener('sl-input', () => {
+            if (filenameInput.value.trim()) clearFilenameWarning();
+        });
+
+        let paeTimer = null;
+        paeInput.addEventListener('sl-input', () => {
+            clearTimeout(paeTimer);
+            if (!paeInput.value.trim()) {
+                resetResult();
+                return;
+            }
+            paeTimer = setTimeout(() => processSource('pae', paeInput.value, null), 400);
+        });
+
+        saveButton.addEventListener('click', async () => {
+            if (!mei) return;
+            if (!filenameInput.value.trim()) {
+                filenameInput.helpText = this._t('Please enter a file name.', 'Bitte einen Dateinamen eingeben.');
+                filenameInput.style.setProperty('--sl-input-help-text-color', 'var(--sl-color-warning-700)');
+                filenameInput.focus();
+                return;
+            }
+            saveButton.loading = true;
+            try {
+                const filename = await getUniqueIncipitFilename(repositoryPath, sanitizeIncipitFilename(filenameInput.value));
+                await saveIncipitFile(repositoryPath, filename, mei);
+                const indexEntry = buildIncipitIndexEntry(iri, filename, mei);
+                await updateIncipitIndex(repositoryPath, [indexEntry]);
+
+                // Offer the new incipit in the form and select it in the field it was uploaded for
+                await this._applyQuickAddIndex({ entity_iri: iri, sourceEditor, sourceForm }, indexEntry);
+
+                this._notifyIncipitFilesChanged();
+                this._toast('success', `${this._t('Incipit uploaded', 'Incipit hochgeladen')}: ${INCIPITS_FOLDER}/${filename}`);
+                dialog.hide();
+            } catch (err) {
+                console.error('Incipit upload failed:', err);
+                error.textContent = `${this._t('Upload failed', 'Upload fehlgeschlagen')}: ${err.message ?? err}`;
+            } finally {
+                saveButton.loading = false;
+            }
+        });
+
+        dialog.append(intro, sourceGroup, fileInput, paeInput, paeOutput, filenameInput, error, preview, cancelButton, saveButton);
+        dialog.addEventListener('sl-after-hide', (event) => {
+            // sl-after-hide of nested Shoelace elements bubbles up to the dialog
+            if (event.target !== dialog) return;
+            clearTimeout(paeTimer);
+            dialog.remove();
+            closeQuickAdd();
+        });
+        document.body.append(dialog);
+        dialog.show();
+    }
+
     _generate_entity_id() {
         let array = new Uint32Array(1);
         self.crypto.getRandomValues(array);
@@ -1818,12 +2370,12 @@ export default class ADWLMEntityEditor extends LitElement {
     }
 
     _getWorkDataCollectionIri(config) {
-        const domain = config?.projectDomain ?? 'urn:uuid:';
+        const domain = getProjectDomain(config);
         return `${domain}dataCollections/works`;
     }
 
     _getManifestationDataCollectionIri(config) {
-        const domain = config?.projectDomain ?? 'urn:uuid:';
+        const domain = getProjectDomain(config);
         return `${domain}dataCollections/manifestations`;
     }
 

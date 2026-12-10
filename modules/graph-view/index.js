@@ -17,6 +17,7 @@ const TYPE_COLORS = {
   PerformanceEvent: "#F44336",
   Bibliography: "#3F51B5",
   DataCollection: "#2dc7d8",
+  Incipit: "#4c224f",
 };
 
 // Edge colour by relation direction
@@ -697,11 +698,10 @@ class ADWLMGraphView extends LitElement {
   }
 
   _onNodeClick(node) {
-    const relativePath = node.subject.replace(/^urn:uuid:/, "");
-    if (!relativePath) return;
+    if (!node.subject) return;
     document.dispatchEvent(
       new CustomEvent("adwlm-graph-view:preview-entity", {
-        detail: { relativePath },
+        detail: { iri: node.subject },
         bubbles: true,
       })
     );
@@ -847,7 +847,7 @@ class ADWLMGraphView extends LitElement {
     const BADGE_OFF = R_NODE * Math.SQRT1_2;
 
     const currentLabel = this.entity_to_edit.entity_iri
-      .split("/")[1];
+      .split("/").pop();
     const currentType = this.entity_to_edit.entity_type;
     const currentColor = this._getTypeColor(currentType);
     const currentTypeName = this._getTypeName(currentType);

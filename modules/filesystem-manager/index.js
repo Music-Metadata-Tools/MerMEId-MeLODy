@@ -7,6 +7,10 @@ import "./catalog-metadata-dialog/index.js";
 import "./push-conflict-dialog/index.js";
 import * as CONSTANTS from "./constants.js";
 import { filesystemService } from "../services/filesystem-service.js";
+import { getProjectDomain, findEntityIri } from "../services/project-domain.js";
+import { indexStoreService } from "../services/index-store-service.js";
+import { isTrackedFilePath } from "../services/tracked-files.js";
+import { INCIPITS_FOLDER, isIncipitFilePath, syncIncipitsForExpression } from "../services/incipit-service.js";
 
 const filesystem = filesystemService.getInstance();
 
@@ -374,6 +378,21 @@ export default class ADWLMFilesystemManager extends LitElement {
         let staged_files_details = render_root.querySelector("sl-details#staged-files-details");
         let staged_files_tree = render_root.querySelector("sl-tree#staged-files-tree");
 
+        // The pipeline rewrote config.json and all files on the remote: pull them, then reload the config.
+        render_root.addEventListener("adwlm-repository-settings-dialog:project-domain-changed", async () => {
+            await this._synchronize();
+            this._cachedConfig = null;
+            this.dispatchEvent(new CustomEvent("adwlm-repository-settings-dialog:config-changed", {
+                bubbles: true,
+                composed: true,
+            }));
+            // The open entity still holds its old IRIs; reopen it (after the config update) so they are not saved back.
+            const open_path = document.querySelector("adwlm-entity-editor")?.entity_to_edit?.path;
+            if (open_path && open_path === this._file_path) {
+                await this._load_entity_to_edit();
+            }
+        });
+
         render_root.addEventListener("sl-lazy-load", async (event) => {
             let target = event.target;
 
@@ -522,11 +541,17 @@ export default class ADWLMFilesystemManager extends LitElement {
                     staged_files_details.disabled = true;
                     target.loading = false;
 
-                    // Clear the entity editor
-                    this.dispatchEvent(new CustomEvent("adwlm-filesystem-manager:clear-entity-editor", {
-                        "bubbles": true,
-                        "composed": true,
-                    }));
+                // Clear the entity editor
+                this.dispatchEvent(new CustomEvent("adwlm-filesystem-manager:clear-entity-editor", {
+                    "bubbles": true,
+                    "composed": true,
+                }));
+
+                // Notify entity-search to reload indexes
+                document.dispatchEvent(new CustomEvent("adwlm-entity-search:clear-indexes", {
+                    bubbles: true,
+                    composed: true
+                }));
 
                     // Notify entity-search to reload indexes
                     document.dispatchEvent(new CustomEvent("adwlm-entity-search:clear-indexes", {
@@ -560,7 +585,9 @@ export default class ADWLMFilesystemManager extends LitElement {
             }
 
             if (target.matches("sl-button#repository-settings")) {
-                await repository_settings_dialog.show(this._selected_repository_path);
+                await repository_settings_dialog.show(this._selected_repository_path, {
+                    has_unsaved_changes: this._hasUnsavedChanges,
+                });
             }
 
             if (target.matches("sl-button#catalog-metadata")) {
@@ -656,127 +683,8 @@ export default class ADWLMFilesystemManager extends LitElement {
                 //     }
                 // }
 
-                let pull_result = null;
-                try {
-                    let staged_before_pull = [];
-                    if (this._staged_files && this._staged_files.length > 0) {
-                        staged_before_pull = await Promise.all(
-                            this._staged_files.map(async (path) => {
-                                const isDeleted = path.endsWith('-deleted');
-
-                                if (isDeleted) {
-                                    return {
-                                        path,
-                                        isDeleted: true
-                                    };
-                                }
-
-                                const content = await filesystem.read_file(
-                                    this._selected_repository_path,
-                                    path
-                                );
-
-                                return {
-                                    path,
-                                    content,
-                                    isDeleted: false
-                                };
-                            })
-                        );
-                    }
-
-                    pull_result = await filesystem.pull(this._selected_repository_path);
-                    for (const file of staged_before_pull) {
-                        try {
-                            if (file.isDeleted) {
-                                const originalPath = file.path.replace(/-deleted$/, '');
-
-                                await filesystem.add_file(
-                                    this._selected_repository_path,
-                                    originalPath
-                                );
-                            } else {
-                                await filesystem.save_and_stage_file(
-                                    this._selected_repository_path,
-                                    file.content,
-                                    file.path
-                                );
-                            }
-                        } catch (e) {
-                            console.error("Failed to restore staged file:", file.path, e);
-                        }
-                    }
-                    
-                } catch (error) {
-                    console.error('Failed to synchronize:', error);
-                    // Show error notification
-                    const alert = document.createElement('sl-alert');
-                    alert.variant = 'danger';
-                    alert.closable = true;
-                    alert.duration = 6000;
-                    alert.innerHTML = `
-                        <sl-icon slot="icon" name="exclamation-triangle"></sl-icon>
-                        Failed to synchronize with remote repository
-                        <br><br>
-                        <em>${error.message}</em>
-                    `;
-                    document.body.append(alert);
-                    alert.toast();
-                } finally {
-                    // Show success notification
-                    const alert = document.createElement('sl-alert');
-                    alert.variant = 'success';
-                    alert.closable = true;
-                    alert.duration = 6000;
-                    alert.innerHTML = `
-                        <sl-icon slot="icon" name="check2-circle"></sl-icon>
-                        Successfully synchronized with remote repository.
-                    `;
-                    document.body.append(alert);
-                    alert.toast();
-
-                    // Update indexes incrementally, one file at a time (see
-                    // generate_indexes_for_saved_file()) - pull() already
-                    // tells us exactly which paths changed/were deleted, no
-                    // need to re-read whole folders (generate_indexes_for_all_files())
-                    // for this, which under lazy loading would force-download
-                    // every other file in those folders too.
-                    const affected_paths = [
-                        ...(pull_result?.changedPaths ?? []),
-                        ...(pull_result?.deletedPaths ?? []),
-                    ];
-
-                    if (affected_paths.length > 0) {
-                        for (const path of this._staged_files) {
-                            try {
-                                let isDeleted = path.endsWith('-deleted');
-                                await filesystem.generate_indexes_for_saved_file(
-                                    this._selected_repository_path,
-                                    path,
-                                    isDeleted,
-                                );
-                            } catch (error) {
-                                console.error('Failed to update index for', path, error);
-                            }
-                        }
-
-                        // Notify entity-search to reload indexes
-                        document.dispatchEvent(new CustomEvent("adwlm-entity-search:reload-indexes", {
-                            bubbles: true,
-                            composed: true
-                        }));
-                    }
-
-                    // Update repository tree
-                    if (this._selected_repository_path) {
-                        let repoTree = render_root.querySelector(`sl-tree-item[data-entry-type="${CONSTANTS.REPO_FOLDER_SCHEME_NAME}"][data-entry-absolute-path="${this._selected_repository_path}"]`);
-                        if (repoTree) {
-                            this._generate_folder_tree(repoTree);
-                        }
-                    }
-
-                    target.loading = false;
-                }
+                await this._synchronize();
+                target.loading = false;
             }
 
             if (target.matches("sl-button#remove-entity")) {
@@ -877,10 +785,8 @@ export default class ADWLMFilesystemManager extends LitElement {
                 if (conflicts.length > 0) {
                     // Render each conflict via a real <shacl-form>, same as
                     // "Entity Preview" - needs the entity's subject IRI + shape URL.
-                    // Same domain+path pattern entity-editor.js uses elsewhere
-                    // (confirmed via live testing to match the real subject).
                     const config = await this._getRepoConfig();
-                    const domain = config?.projectDomain ?? 'urn:uuid:';
+                    const domain = getProjectDomain(config);
 
                     // Blob URLs from a previous check are done with - free
                     // them before building this batch (see _getShapeUrlForPath()).
@@ -892,7 +798,11 @@ export default class ADWLMFilesystemManager extends LitElement {
                     this._shapeUrlCacheByType = new Map();
 
                     for (const conflict of conflicts) {
-                        conflict.subject = `${domain}${conflict.path.replace(/\.ttl$/, "")}`;
+                        conflict.subject = findEntityIri(
+                            conflict.path.replace(/\.ttl$/, ""),
+                            conflict.local ?? conflict.remote,
+                            domain,
+                        );
                         try {
                             conflict.shapesUrl = await this._getShapeUrlForPath(conflict.path);
                         } catch (error) {
@@ -1097,7 +1007,7 @@ export default class ADWLMFilesystemManager extends LitElement {
                         const successfulFolders = new Set();
 
                         for (const file of selected_staged_files) {
-                            if (!(file.path.includes('/') && file.path.endsWith('.ttl'))) {
+                            if (!isTrackedFilePath(file.path)) {
                                 continue; // a bare directory entry, not an actual entity file
                             }
                             try {
@@ -1448,7 +1358,7 @@ export default class ADWLMFilesystemManager extends LitElement {
                         const generatedIndexes = await filesystem.generate_indexes_for_saved_file(
                             this._selected_repository_path,
                             entity_to_save.path, false
-                        );
+                        ) ?? {};
                         // Quick Add: hand the new index entries to the entity editor, so the
                         // originating form can offer (and select) the new entity without a sync
                         const indexContent = generatedIndexes[result.folder]?.index;
@@ -1494,6 +1404,10 @@ export default class ADWLMFilesystemManager extends LitElement {
                         // Just log the error
                     }
 
+                    if (entity_to_save.path.startsWith("expressions/")) {
+                        await this._syncIncipitsForExpression(entity_to_save.rdf_contents);
+                    }
+
                     // For regular saves, keep selection aligned with saved file.
                     // For Quick Add, keep the current editor context unchanged.
                     if (!isQuickAdd && this._selected_repository_path && this._file_path) {
@@ -1504,10 +1418,8 @@ export default class ADWLMFilesystemManager extends LitElement {
                     await this._list_staged_files();
                     await this._updateRepositoryTreeStatus();
 
-                    document.dispatchEvent(new CustomEvent("adwlm-entity-search:reload-indexes", {
-                        bubbles: true,
-                        composed: true
-                    }));
+                    // Reload the shared index store, after the indexes and incipits are written.
+                    await indexStoreService.reloadIndexes(this._selected_repository_path);
 
             } catch (error) {
                 console.error('Failed to save entity:', error);
@@ -1516,6 +1428,11 @@ export default class ADWLMFilesystemManager extends LitElement {
                 // let the next queued save start (see saveEntity)
                 event.detail?._onSaved?.();
             }
+        });
+
+        // An incipit was uploaded or replaced in the entity editor
+        document.addEventListener("adwlm-entity-editor:incipit-files-changed", async () => {
+            await this._refreshIncipitFiles();
         });
 
         render_root.addEventListener("sl-show", async (event) => {
@@ -1640,6 +1557,130 @@ export default class ADWLMFilesystemManager extends LitElement {
         this._shapeUrlCacheByType = new Map();
     }
 
+    // Pulls the selected repository, keeps staged files and refreshes indexes and tree.
+    async _synchronize() {
+        let render_root = this.renderRoot;
+        let pull_result = null;
+        try {
+            let staged_before_pull = [];
+            if (this._staged_files && this._staged_files.length > 0) {
+                staged_before_pull = await Promise.all(
+                    this._staged_files.map(async (path) => {
+                        const isDeleted = path.endsWith('-deleted');
+
+                        if (isDeleted) {
+                            return {
+                                path,
+                                isDeleted: true
+                            };
+                        }
+
+                        const content = await filesystem.read_file(
+                            this._selected_repository_path,
+                            path
+                        );
+
+                        return {
+                            path,
+                            content,
+                            isDeleted: false
+                        };
+                    })
+                );
+            }
+
+            pull_result = await filesystem.pull(this._selected_repository_path);
+            for (const file of staged_before_pull) {
+                try {
+                    if (file.isDeleted) {
+                        const originalPath = file.path.replace(/-deleted$/, '');
+
+                        await filesystem.add_file(
+                            this._selected_repository_path,
+                            originalPath
+                        );
+                    } else {
+                        await filesystem.save_and_stage_file(
+                            this._selected_repository_path,
+                            file.content,
+                            file.path
+                        );
+                    }
+                } catch (e) {
+                    console.error("Failed to restore staged file:", file.path, e);
+                }
+            }
+            
+        } catch (error) {
+            console.error('Failed to synchronize:', error);
+            // Show error notification
+            const alert = document.createElement('sl-alert');
+            alert.variant = 'danger';
+            alert.closable = true;
+            alert.duration = 6000;
+            alert.innerHTML = `
+                <sl-icon slot="icon" name="exclamation-triangle"></sl-icon>
+                Failed to synchronize with remote repository
+                <br><br>
+                <em>${error.message}</em>
+            `;
+            document.body.append(alert);
+            alert.toast();
+        } finally {
+            // Show success notification
+            const alert = document.createElement('sl-alert');
+            alert.variant = 'success';
+            alert.closable = true;
+            alert.duration = 6000;
+            alert.innerHTML = `
+                <sl-icon slot="icon" name="check2-circle"></sl-icon>
+                Successfully synchronized with remote repository.
+            `;
+            document.body.append(alert);
+            alert.toast();
+
+            // Update indexes incrementally, one file at a time (see
+            // generate_indexes_for_saved_file()) - pull() already
+            // tells us exactly which paths changed/were deleted, no
+            // need to re-read whole folders (generate_indexes_for_all_files())
+            // for this, which under lazy loading would force-download
+            // every other file in those folders too.
+            const affected_paths = [
+                ...(pull_result?.changedPaths ?? []),
+                ...(pull_result?.deletedPaths ?? []),
+            ];
+
+            if (affected_paths.length > 0) {
+                for (const path of this._staged_files) {
+                    try {
+                        let isDeleted = path.endsWith('-deleted');
+                        await filesystem.generate_indexes_for_saved_file(
+                            this._selected_repository_path,
+                            path,
+                            isDeleted,
+                        );
+                    } catch (error) {
+                        console.error('Failed to update index for', path, error);
+                    }
+                }
+
+                // Notify entity-search to reload indexes
+                document.dispatchEvent(new CustomEvent("adwlm-entity-search:reload-indexes", {
+                    bubbles: true,
+                    composed: true
+                }));
+            }
+
+            // Update repository tree
+            if (this._selected_repository_path) {
+                let repoTree = render_root.querySelector(`sl-tree-item[data-entry-type="${CONSTANTS.REPO_FOLDER_SCHEME_NAME}"][data-entry-absolute-path="${this._selected_repository_path}"]`);
+                if (repoTree) {
+                    this._generate_folder_tree(repoTree);
+                }
+            }
+        }
+    }
+
     // Re-grants access to a local (File System Access API) repository whose
     // directory handle survived a reload but whose permission did not - a
     // browser restart resets permission to "prompt", and only a user gesture
@@ -1675,12 +1716,12 @@ export default class ADWLMFilesystemManager extends LitElement {
         const FEED_PATH = "dataCollections/works.ttl";
         const FEED_PATH_MANIF = "dataCollections/manifestations.ttl";
 
-        let domain = "urn:uuid:";
+        let domain = getProjectDomain(null);
         try {
             const configContent = await filesystem.read_file(repository_path, "configuration/config.json");
             if (configContent && configContent.trim() !== "") {
                 const config = JSON.parse(configContent);
-                domain = config?.projectDomain ?? domain;
+                domain = getProjectDomain(config);
             }
         } catch (error) {
             // No/invalid config.json: fall back to the default domain, matching
@@ -1957,7 +1998,8 @@ export default class ADWLMFilesystemManager extends LitElement {
             let folder_name = folder_relative_path.includes("/") ? folder_relative_path.substring(folder_relative_path.lastIndexOf("/") + 1) : folder_relative_path;
             let folder_absolute_path = `${repository_path}/${folder_relative_path}`;
 
-            if (this.entity_type_definitions.filter(definition => definition.folder_name === folder_name)[0]?.folder_name) {
+            if (this.entity_type_definitions.filter(definition => definition.folder_name === folder_name)[0]?.folder_name
+                || folder_relative_path === INCIPITS_FOLDER) {
                 tree_subitems += `<sl-tree-item lazy data-entry-type="${CONSTANTS.FOLDER_SCHEME_NAME}" data-entry-absolute-path="${folder_absolute_path}" data-entry-relative-path="${folder_relative_path}" data-entry-name="${folder_name}">${folder_name}</sl-tree-item>`;
             }
             
@@ -1968,7 +2010,7 @@ export default class ADWLMFilesystemManager extends LitElement {
             let file_name = file_relative_path.includes("/") ? file_relative_path.substring(file_relative_path.lastIndexOf("/") + 1) : file_relative_path;
             let file_absolute_path = `${repository_path}/${file_relative_path}`;
 
-            if (file_name.endsWith('.ttl') || file_name.endsWith('.rdf')) {
+            if (file_name.endsWith('.ttl') || file_name.endsWith('.rdf') || isIncipitFilePath(file_relative_path)) {
                 tree_subitems += `<sl-tree-item data-entry-type="${CONSTANTS.FILE_SCHEME_NAME}" data-entry-absolute-path="${file_absolute_path}" data-entry-relative-path="${file_relative_path}" data-entry-name="${file_name}">${file_name}</sl-tree-item>`;
             }
             
@@ -2062,6 +2104,51 @@ export default class ADWLMFilesystemManager extends LitElement {
     //     return true;
     // }
     // ---------------------------------------------------------------------
+    async _syncIncipitsForExpression(expression_rdf) {
+        try {
+            const updated = await syncIncipitsForExpression(this._selected_repository_path, expression_rdf);
+            if (updated.length === 0) return;
+
+            const alert = document.createElement('sl-alert');
+            alert.variant = 'success';
+            alert.closable = true;
+            alert.duration = 6000;
+            const icon = document.createElement('sl-icon');
+            icon.slot = 'icon';
+            icon.name = 'check2-circle';
+            const label = this.ui_language === 'de' ? 'Incipit-Metadaten aktualisiert' : 'Incipit metadata updated';
+            alert.append(icon, document.createTextNode(`${label}: ${updated.join(', ')}`));
+            document.body.append(alert);
+            alert.toast();
+
+            // The save handler reloads the indexes afterwards
+            await this._refreshIncipitFiles({ reloadIndexes: false });
+        } catch (error) {
+            console.error('Failed to sync incipits of the expression:', error);
+        }
+    }
+
+    // Refreshes the incipits folder in the tree, the staged files and the indexes
+    async _refreshIncipitFiles({ reloadIndexes = true } = {}) {
+        const render_root = this.renderRoot;
+        const folderTree = render_root.querySelector(`sl-tree-item[data-entry-type="${CONSTANTS.FOLDER_SCHEME_NAME}"][data-entry-relative-path="${INCIPITS_FOLDER}"]`);
+        if (folderTree) {
+            await this._generate_folder_tree(folderTree);
+        } else {
+            const repoTree = render_root.querySelector(`sl-tree-item[data-entry-type="${CONSTANTS.REPO_FOLDER_SCHEME_NAME}"][data-entry-absolute-path="${this._selected_repository_path}"]`);
+            if (repoTree) {
+                await this._generate_folder_tree(repoTree);
+            }
+        }
+
+        await this._list_staged_files();
+        await this._updateRepositoryTreeStatus();
+
+        if (reloadIndexes) {
+            await indexStoreService.reloadIndexes(this._selected_repository_path);
+        }
+    }
+
     async selectEntityInTree(relativePath) {
         if (!relativePath || !this._selected_repository_path) return false;
 
@@ -2141,6 +2228,7 @@ export default class ADWLMFilesystemManager extends LitElement {
             let entity_to_edit = {
                 contents: file_contents,
                 path: this._file_path,
+                repository_path: this._selected_repository_path,
             };
 
             this.dispatchEvent(new CustomEvent("adwlm-filesystem-manager:entity-to-edit", {
@@ -2229,7 +2317,7 @@ export default class ADWLMFilesystemManager extends LitElement {
 
         // Sort files and directories in different arrays
         staged_file_relative_paths.forEach(path => {
-            if (path.includes("/") && path.includes('.ttl')) {
+            if (isTrackedFilePath(path.replace(/-deleted$/, ""))) {
                 this._staged_files.push(path);
             } else {
                 this._staged_directories.push(path);

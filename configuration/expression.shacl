@@ -391,9 +391,10 @@ melod:Link
   sh:targetClass  melod:Link .
 
 melod:Date
-  a               sh:NodeShape ;
+  a               sh:NodeShape , rdfs:Class ;
+  sh:class       melod:Date ;
+  rdfs:label      "Date span"@en, "Datumsspanne"@de ;
   owl:imports     terms:melod-terms.ttl ;
-  rdfs:label     "Date span"@en, "Datumsspanne"@de ;
   sh:xone (
 		[
 			sh:property [
@@ -402,6 +403,7 @@ melod:Date
         rdfs:label "Start date"@en, "Startdatum"@de ;
         sh:datatype  xsd:date ;
 				sh:maxCount  1 ;
+        sh:minCount  1 ;
 			] ;
       sh:property [
         sh:name      "End date"@en, "Enddatum"@de ;
@@ -417,6 +419,7 @@ melod:Date
 				sh:path melod:notBefore ;
         rdfs:label "Not Before"@en, "Nicht vor"@de ;
 				sh:maxCount  1 ;
+        sh:minCount  1 ;
 			];
 			sh:property [
         sh:name      "Not After"@en, "Nicht nach"@de ;
@@ -440,13 +443,14 @@ melod:Date
   sh:targetClass  melod:Date .
 
   melod:ExactDate
-  a               sh:NodeShape ;
+  a               sh:NodeShape, rdfs:Class ;
+  sh:class       melod:ExactDate ;
+  rdfs:label      "Single date"@en, "Exaktes Datum"@de ;
   owl:imports     terms:melod-terms.ttl ;
-  rdfs:label     "Single date"@en, "Exaktes Datum"@de ;
-  sh:property   [ sh:name      "Date"@en, "Datum"@de ;
+  sh:property   [ sh:name      "Description"@en, "Beschreibung"@de ;
+                  sh:description "e.g. 22 January 1880"@en, "z.B. 22. Januar 1880"@de ;
                   sh:maxCount  1 ;
-                  sh:datatype  xsd:date ;
-                  sh:path  melod:isodate
+                  sh:path      schema:description
                 ] ;
   sh:property   [ sh:description  "Certainty of the date"@en, "Sicherheit des Datums"@de ;
                   sh:name         "Certainty"@en, "Sicherheit"@de ;
@@ -454,11 +458,29 @@ melod:Date
                   sh:path         melod:hasCertainty ;
                   sh:class melod:Certainty
                 ] ;
-  sh:property   [ sh:description "e.g. 1 January 1800"@en,"z.B. 01. Januar 1800"@de ;
-                  sh:name      "Description"@en,"Beschreibung"@de ;
-                  sh:maxCount  1 ;
-                  sh:path      schema:description
-                ] ;
+  sh:xone (
+		[
+			sh:property [
+        sh:name      "Date (YYYY-MM-DD)"@en, "Datum (JJJJ-MM-DD)"@de ;
+				sh:path melod:isodate ;
+        rdfs:label "Date (YYYY-MM-DD)"@en, "Datum (JJJJ-MM-DD)"@de ;
+        sh:datatype  xsd:date ;
+				sh:maxCount  1 ;
+        sh:minCount  1 ;
+			] ;
+		]
+	  [
+			sh:property [
+        sh:name      "Year (YYYY)"@en, "Jahr (JJJJ)"@de ;
+				sh:path melod:year ;
+        sh:pattern "^[0-9]{4}$" ;
+        sh:datatype  xsd:gYear ;
+        rdfs:label "Year (YYYY)"@en, "Jahr (JJJJ)"@de ;
+				sh:maxCount  1 ;
+        sh:minCount  1 ;
+			];
+		]
+	) ;
   sh:targetClass  melod:ExactDate .
 
 melod:Contribution
@@ -603,10 +625,6 @@ melod:Meter
 melod:MusicIncipit
   a               sh:NodeShape ;
   rdfs:label      "Incipit"@en, "Incipit"@de ;
-  sh:property   [ sh:description  "Data of the plaine and easy code of the incipit"@en, "Daten des plaine and easy code des Incipits"@de ;
-                  sh:name         "PAE data"@en, "PAE-Daten"@de ;
-                  sh:path         melod:hasIncipitValue ;
-                ] ;
   sh:property   [ sh:description  "Text of the Incipit"@en, "Text des Incipits"@de ;
                   sh:name         "Incipit Text"@en, "Incipit-Text"@de ;
                   sh:path         melod:hasIncipitText ;
@@ -616,12 +634,16 @@ melod:MusicIncipit
                   sh:languageIn   ( "en" "de" "fr" "it" "nl" "da" "es" "ab" "aa" "af" "sq" "am" "ar" "an" "hy" "as" "ay" "az" "ba" "eu" "bn" "dz" "bh" "bi" "br" "bg" "my" "be" "km" "ca" "zh" "co" "hr" "cs" "eo" "et" "fo" "fa" "fj" "fi" "fy" "gl" "gd" "gv" "ka" "el" "kl" "gn" "gu" "ht" "ha" "he" "hi" "hu" "is" "io" "id" "ia" "ie" "iu" "ik" "ga" "ja" "jv" "kn" "ks" "kk" "rw" "ky" "rn" "tlh" "ko" "ku" "lo" "la" "lv" "li" "ln" "lt" "mk" "mg" "ms" "ml" "mt" "mi" "mr" "mo" "mn" "na" "ne" "no" "nb" "nn" "oc" "or" "om" "ps" "pl" "pt" "pa" "qu" "rm" "ro" "ru" "sm" "sg" "sa" "sr" "sh" "st" "tn" "sn" "ii" "sd" "si" "ss" "sk" "sl" "so" "su" "sw" "sv" "tl" "tg" "ta" "tt" "te" "th" "bo" "ti" "to" "ts" "tr" "tk" "tw" "ug" "uk" "ur" "uz" "vi" "vo" "wa" "cy" "wo" "xh" "yi" "yo" "zu" ) ;
                 ] ;
   sh:property   [ sh:description  "Incipit in MEI"@en, "Incipit in MEI"@de ;
-                  sh:name         "Incipit in MEI"@en, "Incipit in MEI"@de ;
+                  sh:name         "MEI"@en, "MEI"@de ;
                   sh:path         melod:hasMEIScore ;
                   sh:nodeKind sh:IRI ;
                   sh:class melod:IncipitEntity ;
                   sh:minCount     0 ;
-                ] ;        
+                ] ;    
+  sh:property   [ sh:description  "Data of the plaine and easy code of the incipit"@en, "Daten des plaine and easy code des Incipits"@de ;
+                  sh:name         "PAE data"@en, "PAE-Daten"@de ;
+                  sh:path         melod:hasIncipitValue ;
+                ] ;    
   sh:targetClass  melod:MusicIncipit .
 
 
