@@ -332,22 +332,22 @@ let SparqlQueries = {
             ?entity_type melod_ui:entity_folder_name ?entity_folder_name .
             ?entity_type melod_ui:shacl_file_location ?shacl_file_location .
         }
+        order by ?entity_type
     `,
     "entity_variant_definitions": (language) => `
         prefix melod: <https://lod.academy/melod/vocab/ontology#>
         prefix melod_ui: <https://mei-metadata.org/ui/>
         prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
-        select ?variant ?variant_name ?variant_of ?shacl_file_location ?creates_linked_item ?preselection_shacl_file_location ?title_pattern ?order
+        select ?variant ?variant_name ?variant_of ?shacl_file_location ?creates_linked_entity ?preselection ?order
         where {
             ?variant a melod_ui:EntityVariant ;
                 melod_ui:variant_of ?variant_of ;
                 melod_ui:shacl_file_location ?shacl_file_location ;
                 rdfs:label ?variant_name .
             filter (lang(?variant_name) = '${language}')
-            optional { ?variant melod_ui:creates_linked_item ?creates_linked_item }
-            optional { ?variant melod_ui:preselection_shacl_file_location ?preselection_shacl_file_location }
-            optional { ?variant melod_ui:title_pattern ?title_pattern }
+            optional { ?variant melod_ui:creates_linked_entity ?creates_linked_entity }
+            optional { ?variant melod_ui:preselection ?preselection }
             optional { ?variant melod_ui:order ?order }
         }
         order by ?variant_of ?order ?variant_name
@@ -364,6 +364,7 @@ let SparqlQueries = {
             filter(strstarts(str(?entity_iri), "urn:uuid:"))
             filter(strstarts(str(?entity_type), "https://lod.academy/melod/vocab/ontology#"))
         }
+        order by ?entity_type
     `,
 };
 
@@ -390,6 +391,62 @@ class EditorConfiguration {
 }
 
 let configuration_file = await fetch("configuration/editor-default.ttl").then(response => response.text());
+
+const MELOD_UI = "https://mei-metadata.org/ui/";
+const RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+// Values of <subject> <predicate> ?o in the configuration, as terms
+function configObjects(graph_store, subject, predicate) {
+    // blank node labels cannot be used in a SPARQL query, so match the quads directly
+    return graph_store.match(subject, oxigraph.namedNode(predicate), null, null).map(quad => quad.object);
+}
+
+function configValue(graph_store, subject, predicate) {
+    return configObjects(graph_store, subject, predicate)[0]?.value ?? null;
+}
+
+// Members of an RDF list, in order
+function configList(graph_store, list) {
+    const members = [];
+    let node = list;
+    while (node && node.value !== `${RDF_NS}nil`) {
+        const first = configObjects(graph_store, node, `${RDF_NS}first`)[0];
+        if (first) members.push(first.value);
+        node = configObjects(graph_store, node, `${RDF_NS}rest`)[0];
+    }
+    return members;
+}
+
+// melod_ui:fill of a variant or of a blank-node fill (nested), see editor-default.ttl
+function readFillDefinitions(graph_store, subject) {
+    return configObjects(graph_store, subject, `${MELOD_UI}fill`).map(fill => ({
+        path: configValue(graph_store, fill, `${MELOD_UI}path`),
+        value: configValue(graph_store, fill, `${MELOD_UI}value`),
+        value_kind: configValue(graph_store, fill, `${MELOD_UI}value_kind`) === `${MELOD_UI}IRI` ? "iri" : "literal",
+        node_class: configValue(graph_store, fill, `${MELOD_UI}node_class`),
+        fills: readFillDefinitions(graph_store, fill),
+    })).filter(fill => fill.path);
+}
+
+// melod_ui:Preselection, see editor-default.ttl
+function readPreselectionDefinition(graph_store, preselection) {
+    return {
+        iri: preselection.value,
+        shacl_file_location: configValue(graph_store, preselection, `${MELOD_UI}shacl_file_location`),
+        target_class: configValue(graph_store, preselection, `${MELOD_UI}target_class`),
+        title_pattern: configValue(graph_store, preselection, `${MELOD_UI}title_pattern`),
+        allow_existing_linked: configValue(graph_store, preselection, `${MELOD_UI}allow_existing_linked`) === "true",
+        fields: configObjects(graph_store, preselection, `${MELOD_UI}field`).map(field => ({
+            name: configValue(graph_store, field, `${MELOD_UI}name`),
+            path: configValue(graph_store, field, `${MELOD_UI}path`),
+        })).filter(field => field.name && field.path),
+        lookups: configObjects(graph_store, preselection, `${MELOD_UI}lookup`).map(lookup => ({
+            name: configValue(graph_store, lookup, `${MELOD_UI}name`),
+            from_field: configValue(graph_store, lookup, `${MELOD_UI}from_field`),
+            paths: configObjects(graph_store, lookup, `${MELOD_UI}paths`).flatMap(list => configList(graph_store, list)),
+        })).filter(lookup => lookup.name && lookup.from_field),
+    };
+}
 
 function loadEntityTypeDefinitions(language) {
     const graph_store = new oxigraph.Store();
@@ -423,14 +480,15 @@ function loadEntityTypeDefinitions(language) {
             continue;
         }
 
+        const preselection = binding.get("preselection");
         entity_type_definition.variants.push({
             type: binding.get("variant").value,
             name: binding.get("variant_name").value,
             variant_of,
             shacl_file_location: binding.get("shacl_file_location").value,
-            creates_linked_item: binding.get("creates_linked_item")?.value ?? null,
-            preselection_shacl_file_location: binding.get("preselection_shacl_file_location")?.value ?? null,
-            title_pattern: binding.get("title_pattern")?.value ?? null,
+            creates_linked_entity: binding.get("creates_linked_entity")?.value ?? null,
+            preselection: preselection ? readPreselectionDefinition(graph_store, preselection) : null,
+            fills: readFillDefinitions(graph_store, binding.get("variant")),
         });
     }
 

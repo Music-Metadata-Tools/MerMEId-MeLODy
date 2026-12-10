@@ -147,7 +147,7 @@ melod:Item
                   sh:minCount 0 ;
                   #sh:defaultValue "https://mei-metadata.org/manifestations/" ;
                   #sh:pattern      "^https://mei-metadata.org/manifestation/\\d{8}" ;
-                  sh:class melod:ManifestationEntity ;
+                  sh:class melod:Manuscript ;
                   sh:path lrmoo:R7_exemplifies
                 ] ;
 #  sh:property   [ sh:name "Relation" ;

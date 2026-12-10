@@ -5,10 +5,7 @@ import init_oxigraph, * as oxigraph from "#oxigraph";
 await init_oxigraph();
 
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label";
 const MELOD = "https://lod.academy/melod/vocab/ontology#";
-const CIDOC = "http://www.cidoc-crm.org/cidoc-crm/";
-const LRMOO = "http://iflastandards.info/ns/lrm/lrmoo/";
 const SKOS_PREF_LABEL = "http://www.w3.org/2004/02/skos/core#prefLabel";
 
 // Escapes a string for a Turtle literal in double quotes
@@ -432,6 +429,15 @@ export default class ADWLMEntityEditor extends LitElement {
             ?.variants?.find(variant => variant.type === variant_type) ?? null;
     }
 
+    // Form variant of any entity type by its IRI, as { definition, variant }, or null
+    _findVariantByType(variant_type) {
+        for (const definition of this.entity_type_definitions ?? []) {
+            const variant = definition.variants?.find(candidate => candidate.type === variant_type);
+            if (variant) return { definition, variant };
+        }
+        return null;
+    }
+
     // The form variant of an entity is stored as an additional rdf:type
     _detectFormVariant(entity_type, entity_iri, turtle) {
         const variants = this.entity_type_definitions?.find(definition => definition.type === entity_type)?.variants ?? [];
@@ -580,8 +586,9 @@ export default class ADWLMEntityEditor extends LitElement {
         let shacl_renderer = document.querySelector("section#renderer sl-tab-group sl-tab-panel[name = 'html-output'] fieldset shacl-form");
         let shacl_file_location = this._get_shacl_file_location();
         // Reset unsaved changes state when loading new file
-        // (a new manuscript with its prepared item counts as unsaved)
-        this._hasUnsavedChanges = Boolean(entity_to_edit.pending_linked_item);
+        // (a new entity filled from a preselection counts as unsaved, with or without a
+        // prepared linked entity - otherwise the save button stays disabled)
+        this._hasUnsavedChanges = Boolean(entity_to_edit.prefilled || entity_to_edit.pending_linked_entity);
         
         // Pass the full entity path
         const config = await this._getRepoConfig();
@@ -619,11 +626,16 @@ export default class ADWLMEntityEditor extends LitElement {
                 //);
 
                 let modifiedShaclContent = shaclContent + combinedIndexContent;
-                
+
+                // index entry of a linked entity that is not saved yet (see _addLinkedItem)
+                if (entity_to_edit.extra_shapes_content) {
+                    modifiedShaclContent += '\n' + entity_to_edit.extra_shapes_content;
+                }
+
                 // Create a blob URL for the modified content
                 const blob = new Blob([modifiedShaclContent], { type: 'text/turtle' });
                 const modifiedFileUrl = URL.createObjectURL(blob);
-                
+
                 // Use the modified file URL
                 editor.setAttribute("data-language", this.ui_language);
                 editor.dataset.values = entity_to_edit.contents;
@@ -1091,7 +1103,7 @@ export default class ADWLMEntityEditor extends LitElement {
 
             // e.g. manuscript: ask for label, repository and shelfmark before anything is created
             let preselection = null;
-            if (variant?.creates_linked_item) {
+            if (variant?.creates_linked_entity && variant.preselection) {
                 preselection = await this._showPreselectionDialog(variant);
                 if (!preselection) {
                     return;
@@ -1136,6 +1148,7 @@ export default class ADWLMEntityEditor extends LitElement {
 
             if (preselection) {
                 await this._addLinkedItem(entity_to_edit, variant, preselection);
+                entity_to_edit.prefilled = true;
             }
 
             // configure the editor
@@ -1391,11 +1404,7 @@ export default class ADWLMEntityEditor extends LitElement {
     async _buildShapesUrl(shacl_file_location) {
         try {
             const shaclContent = await fetch(shacl_file_location).then(res => res.text());
-            const indexFiles = await filesystemService.getInstance().read_directory_files(
-                this._selected_repository_path,
-                'indexes'
-            );
-            const combinedIndexContent = Object.values(indexFiles).join('\n');
+            const combinedIndexContent = await this._readCombinedIndexes();
             const blob = new Blob([shaclContent + '\n' + combinedIndexContent], { type: 'text/turtle' });
             return URL.createObjectURL(blob);
         } catch (error) {
@@ -1404,77 +1413,114 @@ export default class ADWLMEntityEditor extends LitElement {
         }
     }
 
-    // Reads label, repository and shelfmark from the serialized preselection form
-    _readPreselection(turtle, subject_iri) {
+    // All index files of the repository (indexes/*.ttl) as one Turtle text
+    async _readCombinedIndexes() {
+        const indexFiles = await filesystemService.getInstance().read_directory_files(
+            this._selected_repository_path,
+            'indexes'
+        );
+        return Object.values(indexFiles).join('\n');
+    }
+
+    // Entities of a type in the indexes, as [{ iri, label }] sorted by label
+    async _readIndexEntities(type_iri) {
         let store;
         try {
-            store = loadTurtle(turtle);
-            return {
-                label: objectValues(store, subject_iri, RDFS_LABEL)[0]?.trim() ?? "",
-                institution_iri: objectValues(store, subject_iri, `${CIDOC}P50_has_current_keeper`)[0] ?? null,
-                shelfmark: objectValues(store, subject_iri, `${MELOD}hasShelfmark`)[0]?.trim() ?? "",
-            };
+            store = loadTurtle(await this._readCombinedIndexes());
+            const bindings = store.query(`
+                select ?iri (sample(?pref_label) as ?label) where {
+                    ?iri a <${type_iri}> .
+                    optional { ?iri <${SKOS_PREF_LABEL}> ?pref_label }
+                }
+                group by ?iri
+            `);
+            return Array.from(bindings, binding => ({
+                iri: binding.get("iri").value,
+                label: binding.get("label")?.value || binding.get("iri").value,
+            })).sort((a, b) => a.label.localeCompare(b.label));
         } catch (error) {
-            console.error("Failed to read preselection:", error);
-            return { label: "", institution_iri: null, shelfmark: "" };
+            console.error("Failed to read index entities:", type_iri, error);
+            return [];
         } finally {
             store?.free?.();
         }
     }
 
-    // Siglum of an institution: melod:hasSiglum, else melod:hasAbbreviation, else its index label
-    async _getInstitutionSiglum(institution_iri) {
-        if (!institution_iri) return "";
-        if (!this._siglumCache) this._siglumCache = new Map();
-        if (this._siglumCache.has(institution_iri)) return this._siglumCache.get(institution_iri);
+    // Values of the preselection fields (melod_ui:field), by name, from the serialized form
+    _readPreselection(turtle, subject_iri, fields) {
+        const values = {};
+        let store;
+        try {
+            store = loadTurtle(turtle);
+            for (const field of fields) {
+                values[field.name] = objectValues(store, subject_iri, field.path)[0]?.trim() ?? "";
+            }
+        } catch (error) {
+            console.error("Failed to read preselection:", error);
+        } finally {
+            store?.free?.();
+        }
+        return values;
+    }
+
+    // Value of a melod_ui:lookup: the first of the paths that the file of the entity has,
+    // else the entity's label in the indexes
+    async _lookupValue(entity_iri, paths) {
+        if (!entity_iri) return "";
+        if (!this._lookupCache) this._lookupCache = new Map();
+        const cache_key = `${entity_iri} ${paths.join(" ")}`;
+        if (this._lookupCache.has(cache_key)) return this._lookupCache.get(cache_key);
 
         const filesystem = filesystemService.getInstance();
         const config = await this._getRepoConfig().catch(() => null);
         const domain = config?.projectDomain ?? 'urn:uuid:';
-        const relative_path = institution_iri.startsWith(domain)
-            ? institution_iri.slice(domain.length)
-            : institution_iri.split('/').slice(-2).join('/');
+        const relative_path = entity_iri.startsWith(domain)
+            ? entity_iri.slice(domain.length)
+            : entity_iri.split('/').slice(-2).join('/');
 
-        let siglum = "";
+        let value = "";
         let store;
         try {
             const turtle = await filesystem.read_file(this._selected_repository_path, `${relative_path}.ttl`);
             store = loadTurtle(turtle);
-            siglum = objectValues(store, institution_iri, `${MELOD}hasSiglum`)[0]
-                ?? objectValues(store, institution_iri, `${MELOD}hasAbbreviation`)[0]
-                ?? "";
+            for (const path of paths) {
+                value = objectValues(store, entity_iri, path)[0] ?? "";
+                if (value) break;
+            }
         } catch (error) {
-            console.warn("Could not read institution file for siglum:", institution_iri, error);
+            console.warn("Could not read entity file for lookup:", entity_iri, error);
         } finally {
             store?.free?.();
         }
 
-        if (!siglum) {
-            // fall back to the label in indexes/institutions.ttl ("<siglum> (<name>)")
+        if (!value) {
+            // fall back to the label in the index of the entity's folder
+            const folder_name = relative_path.split('/')[0];
             let index_store;
             try {
-                const index = await filesystem.read_file(this._selected_repository_path, 'indexes/institutions.ttl');
+                const index = await filesystem.read_file(this._selected_repository_path, `indexes/${folder_name}.ttl`);
                 index_store = loadTurtle(index);
-                siglum = objectValues(index_store, institution_iri, SKOS_PREF_LABEL)[0] ?? "";
+                value = objectValues(index_store, entity_iri, SKOS_PREF_LABEL)[0] ?? "";
             } catch (error) {
-                console.warn("Could not read institutions index:", error);
+                console.warn("Could not read index for lookup:", folder_name, error);
             } finally {
                 index_store?.free?.();
             }
         }
 
-        siglum = siglum.trim();
-        this._siglumCache.set(institution_iri, siglum);
-        return siglum;
+        value = value.trim();
+        this._lookupCache.set(cache_key, value);
+        return value;
     }
 
-    // Title from melod_ui:title_pattern, e.g. "{label}: {siglum} {shelfmark}";
-    // separators next to empty values are dropped
-    _buildTitle(pattern, values) {
-        let title = (pattern || "{label}: {siglum} {shelfmark}")
-            .replace(/\{(\w+)\}/g, (_, key) => values[key] ?? "");
+    // Replaces {name} placeholders with values
+    _applyPattern(pattern, values) {
+        return String(pattern ?? "").replace(/\{(\w+)\}/g, (_, key) => values[key] ?? "");
+    }
 
-        return title
+    // Title from melod_ui:title_pattern; separators next to empty values are dropped
+    _buildTitle(pattern, values) {
+        return this._applyPattern(pattern, values)
             .replace(/\s+/g, " ")
             .replace(/\s+([:,;])/g, "$1")
             .replace(/^[\s:,;]+|[\s:,;]+$/g, "")
@@ -1482,8 +1528,8 @@ export default class ADWLMEntityEditor extends LitElement {
     }
 
     /**
-     * Shows the preselection form of a variant (e.g. manuscript) with a preview of the title.
-     * Resolves to { label, institution_iri, shelfmark, siglum, title }, or null when cancelled.
+     * Shows the preselection form (melod_ui:Preselection) of a variant with a preview of the title.
+     * Resolves to the values of its fields and lookups plus title, or null when cancelled.
      */
     async _showPreselectionDialog(variant) {
         await Promise.all([
@@ -1491,15 +1537,22 @@ export default class ADWLMEntityEditor extends LitElement {
             customElements.whenDefined('shacl-form'),
         ]);
 
-        const shapesUrl = await this._buildShapesUrl(variant.preselection_shacl_file_location);
+        const preselection = variant.preselection;
+        const shapesUrl = await this._buildShapesUrl(preselection.shacl_file_location);
         const subject_iri = 'urn:uuid:preselection';
         const de = this.ui_language === "de";
+
+        // melod_ui:allow_existing_linked: entities of the linked variant that can be linked instead
+        const linked = this._findVariantByType(variant.creates_linked_entity);
+        const existing_entities = preselection.allow_existing_linked && linked
+            ? await this._readIndexEntities(linked.variant.type)
+            : null;
 
         return new Promise((resolve) => {
             let result = null;
 
             const dialog = document.createElement('sl-dialog');
-            dialog.label = de ? `Neue ${variant.name}` : `New ${variant.name}`;
+            dialog.label = de ? `Neu: ${variant.name}` : `New: ${variant.name}`;
             dialog.style.setProperty('--width', '50vw');
 
             const form = document.createElement('shacl-form');
@@ -1508,7 +1561,9 @@ export default class ADWLMEntityEditor extends LitElement {
             form.setAttribute('data-language', this.ui_language);
             form.dataset.shapesUrl = shapesUrl;
             form.dataset.valuesSubject = subject_iri;
-            form.dataset.values = `<${subject_iri}> a <${MELOD}ManuscriptPreselection> .\n`;
+            form.dataset.values = preselection.target_class
+                ? `<${subject_iri}> a <${preselection.target_class}> .\n`
+                : "";
 
             const preview = document.createElement('p');
             preview.style.marginTop = '1rem';
@@ -1516,6 +1571,45 @@ export default class ADWLMEntityEditor extends LitElement {
             previewLabel.textContent = de ? 'Titel: ' : 'Title: ';
             const previewValue = document.createElement('span');
             preview.append(previewLabel, previewValue);
+
+            // Choice: create a new linked entity or link an existing one
+            let linkChoice = null;
+            let existingSelect = null;
+            if (existing_entities) {
+                const linked_name = linked.variant.name;
+
+                linkChoice = document.createElement('sl-radio-group');
+                linkChoice.label = de ? `Beziehung zu ${linked_name}` : `Relation to ${linked_name}`;
+                linkChoice.value = 'new';
+                const newRadio = document.createElement('sl-radio');
+                newRadio.value = 'new';
+                newRadio.textContent = de ? `Neue Entität anlegen` : `Create new entity`;
+                const existingRadio = document.createElement('sl-radio');
+                existingRadio.value = 'existing';
+                existingRadio.textContent = de ? `Verknüpfe vorhandene Entität` : `Link existing entity`;
+                existingRadio.disabled = existing_entities.length === 0;
+                linkChoice.append(newRadio, existingRadio);
+
+                existingSelect = document.createElement('sl-select');
+                existingSelect.placeholder = de ? `${linked_name} wählen...` : `Choose ${linked_name}...`;
+                existingSelect.hoist = true;
+                existingSelect.clearable = true;
+                // not the hidden attribute: Shoelace sets display on :host, which overrides it
+                existingSelect.style.display = 'none';
+                existingSelect.style.marginTop = '0.5rem';
+                existing_entities.forEach((entity, index) => {
+                    const option = document.createElement('sl-option');
+                    // option values must not contain spaces, so the index is used as value
+                    option.value = String(index);
+                    option.textContent = entity.label;
+                    existingSelect.append(option);
+                });
+
+                const choiceContainer = document.createElement('div');
+                choiceContainer.style.marginBottom = '1rem';
+                choiceContainer.append(linkChoice, existingSelect);
+                dialog.append(choiceContainer);
+            }
 
             dialog.append(form, preview);
 
@@ -1532,21 +1626,43 @@ export default class ADWLMEntityEditor extends LitElement {
             createButton.slot = 'footer';
 
             let current = null;
+            let formValid = false;
             let updateCounter = 0;
+
+            // IRI of the chosen existing entity, or null when a new one is created
+            const getExistingLinkedIri = () => {
+                if (!linkChoice || linkChoice.value !== 'existing') return null;
+                return existing_entities[Number(existingSelect.value)]?.iri ?? null;
+            };
+
+            const updateCreateButton = () => {
+                const linkMissing = linkChoice?.value === 'existing' && !getExistingLinkedIri();
+                createButton.disabled = !formValid || !current?.title || linkMissing;
+            };
+
             form.addEventListener('change', async (ev) => {
                 const counter = ++updateCounter;
-                const values = this._readPreselection(form.serialize(), subject_iri);
-                const siglum = await this._getInstitutionSiglum(values.institution_iri);
+                const values = this._readPreselection(form.serialize(), subject_iri, preselection.fields);
+                for (const lookup of preselection.lookups) {
+                    values[lookup.name] = await this._lookupValue(values[lookup.from_field], lookup.paths);
+                }
                 if (counter !== updateCounter) return; // a newer change is being handled
 
-                const title = this._buildTitle(variant.title_pattern, { ...values, siglum });
-                current = { ...values, siglum, title };
-                previewValue.textContent = title;
-                createButton.disabled = !ev.detail?.valid || !title;
+                values.title = this._buildTitle(preselection.title_pattern, values);
+                current = values;
+                formValid = Boolean(ev.detail?.valid);
+                previewValue.textContent = values.title;
+                updateCreateButton();
             });
 
+            linkChoice?.addEventListener('sl-change', () => {
+                existingSelect.style.display = linkChoice.value === 'existing' ? '' : 'none';
+                updateCreateButton();
+            });
+            existingSelect?.addEventListener('sl-change', updateCreateButton);
+
             createButton.addEventListener('click', () => {
-                result = current;
+                result = { ...current, existing_linked_iri: getExistingLinkedIri() };
                 dialog.hide();
             });
 
@@ -1572,51 +1688,90 @@ export default class ADWLMEntityEditor extends LitElement {
     }
 
     /**
-     * Sets the preselected title on the new manifestation and prepares its item
-     * (saved together with the manifestation, see _saveLinkedItem).
+     * Turtle for the melod_ui:fill definitions of a variant (see editor-default.ttl).
+     * A fill with melod_ui:value writes a literal or IRI; one with nested fills writes a
+     * blank node (with melod_ui:node_class as rdf:type). Fills with empty values are left out.
+     */
+    _fillsToTurtle(subject, fills, values) {
+        const statements = [];
+        for (const fill of fills) {
+            if (fill.fills.length > 0) {
+                const nested = this._fillsToTurtle(null, fill.fills, values);
+                if (!nested) continue;
+                const node_type = fill.node_class ? `a <${fill.node_class}> ; ` : "";
+                statements.push(`<${fill.path}> [ ${node_type}${nested} ]`);
+                continue;
+            }
+
+            const value = this._applyPattern(fill.value, values).trim();
+            if (!value) continue;
+            statements.push(`<${fill.path}> ${fill.value_kind === "iri" ? `<${value}>` : turtleLiteral(value)}`);
+        }
+
+        if (statements.length === 0) return "";
+        // without subject: predicate-object list for a blank node
+        return subject
+            ? `<${subject}> ${statements.join(" ;\n    ")} .\n`
+            : statements.join(" ; ");
+    }
+
+    /**
+     * Fills the new entity from the preselection and prepares the linked entity
+     * (melod_ui:creates_linked_entity, saved after the edited one, see _saveLinkedItem).
+     * Each of the two gets the melod_ui:fill values of its own variant; {self} is its own
+     * IRI and {linked} the IRI of the other one.
      */
     async _addLinkedItem(entity_to_edit, variant, preselection) {
-        const item_variant_type = variant.creates_linked_item;
-        const item_type_definition = this.entity_type_definitions
-            .find(definition => definition.variants?.some(item_variant => item_variant.type === item_variant_type))
-            ?? this.entity_type_definitions.find(definition => definition.type === `${MELOD}Item`);
-        if (!item_type_definition) {
-            console.warn("No entity type found for linked item variant:", item_variant_type);
+        const edited_iri = entity_to_edit.entity_iri;
+
+        // an existing entity was chosen (melod_ui:allow_existing_linked): only link it
+        if (preselection.existing_linked_iri) {
+            entity_to_edit.contents += this._fillsToTurtle(edited_iri, variant.fills,
+                { ...preselection, self: edited_iri, linked: preselection.existing_linked_iri });
             return;
         }
 
-        const manifestation_iri = entity_to_edit.entity_iri;
-        const title = turtleLiteral(preselection.title);
+        const linked_variant_type = variant.creates_linked_entity;
+        const linked = this._findVariantByType(linked_variant_type);
+        if (!linked) {
+            console.warn("No entity type found for linked variant:", linked_variant_type);
+            return;
+        }
+        const { definition: linked_type_definition, variant: linked_variant } = linked;
 
-        entity_to_edit.contents +=
-            `<${manifestation_iri}> <${MELOD}hasTitle> [ a <${MELOD}Title> ; <${RDFS_LABEL}> ${title} ] .\n`;
+        const { entity_iri: linked_iri, entity_path: linked_path } = await this._mintEntity(linked_type_definition.folder_name);
 
-        const { entity_iri: item_iri, entity_path: item_path } = await this._mintEntity(item_type_definition.folder_name);
-        const item_types = [item_type_definition.type];
-        if (item_type_definition.variants?.some(item_variant => item_variant.type === item_variant_type)) {
-            item_types.push(item_variant_type);
+        entity_to_edit.contents += this._fillsToTurtle(edited_iri, variant.fills,
+            { ...preselection, self: edited_iri, linked: linked_iri });
+
+        // the linked entity gets its entity type and its variant as rdf:types
+        let linked_contents = `<${linked_iri}> a <${linked_type_definition.type}>, <${linked_variant_type}> .\n`
+            + this._fillsToTurtle(linked_iri, linked_variant.fills,
+                { ...preselection, self: linked_iri, linked: edited_iri });
+
+        // like _ensureManifestationDataCollectionMembership for manifestations opened in the editor
+        if (this._isManifestationEntityType(linked_type_definition.type) && this._selected_repository_path !== 'default') {
+            const config = await this._getRepoConfig().catch(() => null);
+            linked_contents += `<${linked_iri}> <${MELOD}memberOfDataCollection> <${this._getManifestationDataCollectionIri(config)}> .\n`;
         }
 
-        let item_contents = `<${item_iri}> a ${item_types.map(type => `<${type}>`).join(", ")} ;\n`
-            + `    <${RDFS_LABEL}> ${title} ;\n`;
-        if (preselection.institution_iri) {
-            item_contents += `    <${CIDOC}P50_has_current_keeper> <${preselection.institution_iri}> ;\n`;
-        }
-        if (preselection.shelfmark) {
-            item_contents += `    <${MELOD}hasShelfmark> ${turtleLiteral(preselection.shelfmark)} ;\n`;
-        }
-        item_contents += `    <${LRMOO}R7_exemplifies> <${manifestation_iri}> .\n`;
+        // Provisional index entry of the linked entity: it is saved and indexed only after the
+        // edited one, but a select of the open form (e.g. lrmoo:R7_exemplifies with
+        // sh:class melod:Manuscript) needs it as an option to show and keep the link
+        entity_to_edit.extra_shapes_content =
+            `<${linked_iri}> a <${linked_type_definition.type}Entity>, <${linked_variant_type}> ;\n`
+            + `    <${SKOS_PREF_LABEL}> ${turtleLiteral(preselection.title || linked_iri)} .\n`;
 
-        entity_to_edit.pending_linked_item = {
-            entity_iri: item_iri,
-            path: item_path,
-            rdf_contents: item_contents,
+        entity_to_edit.pending_linked_entity = {
+            entity_iri: linked_iri,
+            path: linked_path,
+            rdf_contents: linked_contents,
         };
     }
 
-    // Saves the item prepared by _addLinkedItem, after the manifestation (saves are queued)
+    // Saves the entity prepared by _addLinkedItem, after the edited one (saves are queued)
     _saveLinkedItem(entity_to_edit) {
-        const item = entity_to_edit?.pending_linked_item;
+        const item = entity_to_edit?.pending_linked_entity;
         if (!item) return;
 
         this.dispatchEvent(new CustomEvent("adwlm-entity-editor:linked-entity-to-save", {
@@ -1630,7 +1785,7 @@ export default class ADWLMEntityEditor extends LitElement {
             composed: true,
         }));
 
-        entity_to_edit.pending_linked_item = null;
+        entity_to_edit.pending_linked_entity = null;
     }
 
     // Keeps the rdf:type of the form variant, in case the form drops it on serializing

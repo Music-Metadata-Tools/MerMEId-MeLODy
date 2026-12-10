@@ -1969,18 +1969,19 @@ export default class ADWLMVirtualFilesystem {
         }
     }
 
-    async generate_indexes_for_saved_file(repository_path, saved_file_path, is_deleted=false) {
+    // rdf_content: the file's content
+    async generate_indexes_for_saved_file(repository_path, saved_file_path, is_deleted=false, rdf_content=null) {
         try {
-            
+
             const folderName = saved_file_path.split('/')[0];
 
             const generatedIndexes = {};
 
             // For each folder, execute the corresponding SPARQL query
             try {
-                
+
                 // Read all TTL files from the folder
-                const rdf = await this.read_file(repository_path, saved_file_path);
+                const rdf = rdf_content ?? await this.read_file(repository_path, saved_file_path);
 
                 if (!rdf || rdf.trim() === '') {
                     console.warn(`RDF content is empty for file: ${saved_file_path}`);

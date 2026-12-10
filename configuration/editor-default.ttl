@@ -2,6 +2,8 @@
 @prefix melod_ui: <https://mei-metadata.org/ui/> .
 @prefix schema: <https://schema.org/> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix cidoc: <http://www.cidoc-crm.org/cidoc-crm/> .
+@prefix lrmoo: <http://iflastandards.info/ns/lrm/lrmoo/> .
 
 # The URL for entity shapes definition. It can be customized.
 melod:EntityShapesDefinition schema:url <melod:ontologies/editor-default.ttl> .
@@ -78,33 +80,87 @@ melod:Letter a melod:Entity ;
 #    editor loads the variant's form again when the entity is reopened;
 # 2. melod_ui:shacl_file_location is the variant's own shapes file (its root shape keeps
 #    sh:targetClass of the entity type, e.g. melod:Manifestation);
-# 3. melod_ui:creates_linked_item (optional) names an item variant: before the entity is
-#    created, the form in melod_ui:preselection_shacl_file_location asks for label,
-#    repository and shelfmark; the title built from melod_ui:title_pattern
-#    (placeholders {label}, {siglum}, {shelfmark}) is set as the title of the manifestation
-#    and the label of a new item, which is linked via lrmoo:R7_exemplifies and saved
-#    together with the manifestation;
-# 4. melod_ui:order sorts the variants in the "New" dialog.
+# 3. melod_ui:creates_linked_entity (optional) names the variant of a second entity that is
+#    created together with this one: melod_ui:preselection (see below) is asked first,
+#    the new entity opens in the editor, the linked one is saved after it;
+# 4. melod_ui:fill (optional) says which values a new entity of this variant gets, both when
+#    it is the edited entity and when it is created as the linked one:
+#    - melod_ui:path: the property;
+#    - melod_ui:value: a text with placeholders: the names of the preselection fields and
+#      lookups, {title} (built from melod_ui:title_pattern), {self} (the entity's own IRI)
+#      and {linked} (the IRI of the other entity of the pair);
+#    - melod_ui:value_kind melod_ui:IRI writes the value as an IRI (default: literal);
+#    - instead of a value, melod_ui:node_class and nested melod_ui:fill create a blank node,
+#      e.g. melod:hasTitle [ a melod:Title ; rdfs:label "..." ];
+#    a fill whose value is empty is left out;
+# 5. melod_ui:order sorts the variants in the "New" dialog.
 melod:Manuscript a melod_ui:EntityVariant ;
     melod_ui:variant_of melod:Manifestation ;
     rdfs:label "Manuscript"@en , "Handschrift"@de ;
     melod_ui:shacl_file_location "configuration/manifestation-manuscript.shacl" ;
-    melod_ui:creates_linked_item melod:ManuscriptItem ;
-    melod_ui:preselection_shacl_file_location "configuration/manuscript-preselection.shacl" ;
-    melod_ui:title_pattern "{label}: {siglum} {shelfmark}" ;
+    melod_ui:creates_linked_entity melod:ManuscriptItem ;
+    melod_ui:preselection melod_ui:ManuscriptPreselection ;
+    melod_ui:fill [ melod_ui:path melod:hasTitle ;
+                    melod_ui:node_class melod:Title ;
+                    melod_ui:fill [ melod_ui:path rdfs:label ; melod_ui:value "{title}" ] ] ;
     melod_ui:order 1 .
 melod:Print a melod_ui:EntityVariant ;
     melod_ui:variant_of melod:Manifestation ;
     rdfs:label "Print"@en , "Druck"@de ;
     melod_ui:shacl_file_location "configuration/manifestation-print.shacl" ;
+    # used when a print is created as the linked entity of a new print item
+    melod_ui:fill [ melod_ui:path melod:hasTitle ;
+                    melod_ui:node_class melod:Title ;
+                    melod_ui:fill [ melod_ui:path rdfs:label ; melod_ui:value "{title}" ] ] ;
     melod_ui:order 2 .
 melod:ManuscriptItem a melod_ui:EntityVariant ;
     melod_ui:variant_of melod:Item ;
-    rdfs:label "Item (manuscript)"@en , "Exemplar (Handschrift)"@de ;
+    rdfs:label "Item of Manuscript"@en , "Exemplar einer Handschrift"@de ;
     melod_ui:shacl_file_location "configuration/item-manuscript.shacl" ;
+    melod_ui:creates_linked_entity melod:Manuscript ;
+    melod_ui:preselection melod_ui:ManuscriptPreselection ;
+    melod_ui:fill [ melod_ui:path rdfs:label ; melod_ui:value "{title}" ] ,
+                  [ melod_ui:path cidoc:P50_has_current_keeper ; melod_ui:value "{institution}" ; melod_ui:value_kind melod_ui:IRI ] ,
+                  [ melod_ui:path melod:hasShelfmark ; melod_ui:value "{shelfmark}" ] ,
+                  [ melod_ui:path lrmoo:R7_exemplifies ; melod_ui:value "{linked}" ; melod_ui:value_kind melod_ui:IRI ] ;
     melod_ui:order 1 .
 melod:PrintItem a melod_ui:EntityVariant ;
     melod_ui:variant_of melod:Item ;
-    rdfs:label "Item (print)"@en , "Exemplar (Druck)"@de ;
+    rdfs:label "Item of Print"@en , "Exemplar eines Drucks"@de ;
     melod_ui:shacl_file_location "configuration/item-print.shacl" ;
+    melod_ui:creates_linked_entity melod:Print ;
+    melod_ui:preselection melod_ui:PrintItemPreselection ;
+    melod_ui:fill [ melod_ui:path rdfs:label ; melod_ui:value "{title}" ] ,
+                  [ melod_ui:path cidoc:P50_has_current_keeper ; melod_ui:value "{institution}" ; melod_ui:value_kind melod_ui:IRI ] ,
+                  [ melod_ui:path melod:hasShelfmark ; melod_ui:value "{shelfmark}" ] ,
+                  [ melod_ui:path lrmoo:R7_exemplifies ; melod_ui:value "{linked}" ; melod_ui:value_kind melod_ui:IRI ] ;
     melod_ui:order 2 .
+
+# Preselection: a form asked before an entity with a linked entity is created.
+# - melod_ui:shacl_file_location: its shapes; melod_ui:target_class: the target class of its root shape;
+# - melod_ui:field: a value of the form, available as placeholder {name} in melod_ui:fill;
+# - melod_ui:lookup: a value read from the entity 
+# - melod_ui:title_pattern: builds {title} from the placeholders; 
+# - melod_ui:allow_existing_linked true: the dialog offers to link an existing entity of the
+#   linked variant (melod_ui:creates_linked_entity) instead of creating a new one. 
+melod_ui:ManuscriptPreselection a melod_ui:Preselection ;
+    melod_ui:shacl_file_location "configuration/manuscript-preselection.shacl" ;
+    melod_ui:target_class melod:ManuscriptPreselection ;
+    melod_ui:field [ melod_ui:name "label" ; melod_ui:path rdfs:label ] ,
+                   [ melod_ui:name "institution" ; melod_ui:path cidoc:P50_has_current_keeper ] ,
+                   [ melod_ui:name "shelfmark" ; melod_ui:path melod:hasShelfmark ] ;
+    melod_ui:lookup [ melod_ui:name "siglum" ;
+                      melod_ui:from_field "institution" ;
+                      melod_ui:paths ( melod:hasSiglum melod:hasAbbreviation ) ] ;
+    melod_ui:title_pattern "{label}: {siglum} {shelfmark}" .
+melod_ui:PrintItemPreselection a melod_ui:Preselection ;
+    melod_ui:shacl_file_location "configuration/manuscript-preselection.shacl" ;
+    melod_ui:target_class melod:ManuscriptPreselection ;
+    melod_ui:allow_existing_linked true ;
+    melod_ui:field [ melod_ui:name "label" ; melod_ui:path rdfs:label ] ,
+                   [ melod_ui:name "institution" ; melod_ui:path cidoc:P50_has_current_keeper ] ,
+                   [ melod_ui:name "shelfmark" ; melod_ui:path melod:hasShelfmark ] ;
+    melod_ui:lookup [ melod_ui:name "siglum" ;
+                      melod_ui:from_field "institution" ;
+                      melod_ui:paths ( melod:hasSiglum melod:hasAbbreviation ) ] ;
+    melod_ui:title_pattern "{label}: {siglum} {shelfmark}" .

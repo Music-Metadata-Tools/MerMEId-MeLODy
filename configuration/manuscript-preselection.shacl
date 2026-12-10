@@ -4,12 +4,10 @@
 @prefix cidoc: <http://www.cidoc-crm.org/cidoc-crm/> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-# Preselection form shown before a manuscript (and its item) is created.
-# The editor reads the three values below by their paths (rdfs:label,
-# cidoc:P50_has_current_keeper, melod:hasShelfmark) and builds the title
-# from melod_ui:title_pattern in editor-default.ttl. Names, descriptions and
-# order can be changed freely; the paths and the target class
-# melod:ManuscriptPreselection must stay the same.
+# Preselection form shown before a manuscript and its item are created.
+# Which values the editor reads from it (melod_ui:field), the target class and
+# the title pattern are configured in melod_ui:ManuscriptPreselection in
+# editor-default.ttl; keep the paths there in step with the paths below.
 melod:ManuscriptPreselection
   a               sh:NodeShape, rdfs:Class ;
   sh:property   [ sh:description "Own label of the source, e.g. a letter or number"@en, "Eigene Bezeichnung der Quelle, z.B. Buchstabe oder Nummer"@de ;

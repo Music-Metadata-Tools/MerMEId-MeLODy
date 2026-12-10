@@ -1061,6 +1061,18 @@ export default class ADWLMFilesystemManager extends LitElement {
                         return;
                     }
 
+                    // Remember the content before unstaging: a never-synced new file vanishes
+                    // with unstaging, and its index entries can only be found from its content
+                    const content_before_unstage = new Map();
+                    for (const file of selected_staged_files) {
+                        if (!(file.path.includes('/') && file.path.endsWith('.ttl'))) continue;
+                        try {
+                            content_before_unstage.set(file.path, await filesystem.read_file(this._selected_repository_path, file.path));
+                        } catch (error) {
+                            // e.g. a deleted file: nothing to remember
+                        }
+                    }
+
                     // Unstage each selected file
                     for (const file of selected_staged_files) {
                         await filesystem.unstageFile(this._selected_repository_path, file.path);
@@ -1091,7 +1103,12 @@ export default class ADWLMFilesystemManager extends LitElement {
                             try {
                                 const current_content = await filesystem.read_file(this._selected_repository_path, file.path);
                                 const is_now_gone = !current_content || current_content.trim() === '';
-                                await filesystem.generate_indexes_for_saved_file(this._selected_repository_path, file.path, is_now_gone);
+                                await filesystem.generate_indexes_for_saved_file(
+                                    this._selected_repository_path,
+                                    file.path,
+                                    is_now_gone,
+                                    is_now_gone ? (content_before_unstage.get(file.path) || null) : null,
+                                );
                                 successfulFolders.add(file.path.split('/')[0]);
                             } catch (error) {
                                 console.error('Failed to update index for', file.path, error);

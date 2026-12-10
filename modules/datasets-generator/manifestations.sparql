@@ -7,7 +7,7 @@ prefix terms: <https://lod.academy/melod/vocab/terms#>
 prefix lrmoo: <http://iflastandards.info/ns/lrm/lrmoo/>
 
 construct {
-  ?manifestation_iri a melod:ManifestationEntity ;
+  ?manifestation_iri a melod:ManifestationEntity , ?type ;
   	skos:prefLabel ?label ;
     skos:broader ?classification ;
     skos:related ?expression_iri ;
@@ -24,8 +24,8 @@ construct {
       bind(melod:Manuscript AS ?type) .
     }
     OPTIONAL {
-      ?manifestation_iri a melod:Manuscript .
-      bind(melod:Manuscript AS ?type) .
+      ?manifestation_iri a melod:Print .
+      bind(melod:Print AS ?type) .
     }
     OPTIONAL { 
       ?manifestation_iri melod:hasTitle ?title_subj .
