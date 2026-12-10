@@ -71,7 +71,10 @@ cs:Sent
   sh:property   [ sh:description "Participant"@en, "Teilnehmende"@de ;
                   sh:name "Participant"@en, "Teilnehmende"@de ;
                   sh:path cs:hasParticipant ;
-                  sh:class melod:PersonEntity ;
+                  sh:or (
+                    [ sh:class melod:PersonEntity ; rdfs:label "Person"@en, "Person"@de ]
+                    [ sh:class melod:InstitutionEntity; rdfs:label "Institution"@en, "Institution"@de ]
+                  )
                 ] ;
   sh:property   [ sh:description "Took place at"@en, "Fand statt in"@de ;
                   sh:name "Place"@en, "Ort"@de ;
@@ -96,7 +99,10 @@ cs:Sent
   sh:property   [ sh:description "Participant"@en, "Teilnehmende"@de ;
                   sh:name "Participant"@en, "Teilnehmende"@de ;
                   sh:path cs:hasParticipant ;
-                  sh:class melod:PersonEntity ;
+                  sh:or (
+                    [ sh:class melod:PersonEntity ; rdfs:label "Person"@en, "Person"@de ]
+                    [ sh:class melod:InstitutionEntity; rdfs:label "Institution"@en, "Institution"@de ]
+                  )
                 ] ;
   sh:property   [ sh:description "Took place at"@en, "Fand statt in"@de ;
                   sh:name "Place"@en, "Ort"@de ;

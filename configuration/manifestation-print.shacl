@@ -508,48 +508,51 @@ melod:Watermark
   sh:targetClass  melod:Watermark .
 
 melod:Date
-  a               sh:NodeShape ;
+  a               sh:NodeShape , rdfs:Class ;
+  sh:class       melod:Date ;
+  rdfs:label      "Date span"@en, "Datumsspanne"@de ;
   owl:imports     terms:melod-terms.ttl ;
-  rdfs:label     "Date span"@en,"Datumsspanne"@de ;
   sh:xone (
 		[
 			sh:property [
-        sh:name      "Start date"@en,"Startdatum"@de ;
+        sh:name      "Start date"@en, "Startdatum"@de ;
 				sh:path schema:startDate ;
-        rdfs:label "Start date"@en,"Startdatum"@de ;
+        rdfs:label "Start date"@en, "Startdatum"@de ;
         sh:datatype  xsd:date ;
 				sh:maxCount  1 ;
+        sh:minCount  1 ;
 			] ;
       sh:property [
-        sh:name      "End date"@en,"Enddatum"@de ;
+        sh:name      "End date"@en, "Enddatum"@de ;
 				sh:path schema:endDate ;
-        rdfs:label "End date"@en,"Enddatum"@de ;
+        rdfs:label "End date"@en, "Enddatum"@de ;
         sh:datatype  xsd:date ;
 				sh:maxCount  1 ;
 			];
 		]
 	  [
 			sh:property [
-        sh:name      "Not Before"@en,"Nicht vor"@de ;
+        sh:name      "Not Before"@en, "Nicht vor"@de ;
 				sh:path melod:notBefore ;
-        rdfs:label "Not Before"@en,"Nicht vor"@de ;
+        rdfs:label "Not Before"@en, "Nicht vor"@de ;
 				sh:maxCount  1 ;
+        sh:minCount  1 ;
 			];
 			sh:property [
-        sh:name      "Not After"@en,"Nicht nach"@de ;
+        sh:name      "Not After"@en, "Nicht nach"@de ;
 				sh:path melod:notAfter ;
-        rdfs:label "Not After"@en,"Nicht nach"@de ;
+        rdfs:label "Not After"@en, "Nicht nach"@de ;
 				sh:maxCount  1 ;
 			];
 		]
 	) ;
-  sh:property   [ sh:description "e.g. 1800-1850"@en,"z.B. 1800-1850"@de ;
-                  sh:name      "Description"@en,"Beschreibung"@de ;
+  sh:property   [ sh:description "e.g. 1800-1850"@en, "z.B. 1800-1850"@de ;
+                  sh:name      "Description"@en, "Beschreibung"@de ;
                   sh:maxCount  1 ;
                   sh:path      schema:description
                 ] ;
-  sh:property   [ sh:description  "Certainty of the date"@en,"Sicherheit des Datums"@de ;
-                  sh:name         "Certainty"@en,"Sicherheit"@de ;
+  sh:property   [ sh:description  "Certainty of the date"@en, "Sicherheit des Datums"@de ;
+                  sh:name         "Certainty"@en, "Sicherheit"@de ;
                   sh:maxCount  1 ;
                   sh:path         melod:hasCertainty ;
                   sh:class melod:Certainty
@@ -557,25 +560,44 @@ melod:Date
   sh:targetClass  melod:Date .
 
   melod:ExactDate
-  a               sh:NodeShape ;
+  a               sh:NodeShape, rdfs:Class ;
+  sh:class       melod:ExactDate ;
+  rdfs:label      "Single date"@en, "Exaktes Datum"@de ;
   owl:imports     terms:melod-terms.ttl ;
-  rdfs:label     "Single date"@en,"Exaktes Datum"@de ;
-  sh:property   [ sh:name      "Date"@en,"Datum"@de ;
+  sh:property   [ sh:name      "Description"@en, "Beschreibung"@de ;
+                  sh:description "e.g. 22 January 1880"@en, "z.B. 22. Januar 1880"@de ;
                   sh:maxCount  1 ;
-                  sh:datatype  xsd:date ;
-                  sh:path  melod:isodate
+                  sh:path      schema:description
                 ] ;
-  sh:property   [ sh:description  "Certainty of the date"@en,"Sicherheit des Datums"@de ;
-                  sh:name         "Certainty"@en,"Sicherheit"@de ;
+  sh:property   [ sh:description  "Certainty of the date"@en, "Sicherheit des Datums"@de ;
+                  sh:name         "Certainty"@en, "Sicherheit"@de ;
                   sh:maxCount  1 ;
                   sh:path         melod:hasCertainty ;
                   sh:class melod:Certainty
                 ] ;
-  sh:property   [ sh:description "e.g. 1 January 1800"@en,"z.B. 01. Januar 1800"@de ;
-                  sh:name      "Description"@en,"Beschreibung"@de ;
-                  sh:maxCount  1 ;
-                  sh:path      schema:description
-                ] ;
+  sh:xone (
+		[
+			sh:property [
+        sh:name      "Date (YYYY-MM-DD)"@en, "Datum (JJJJ-MM-DD)"@de ;
+				sh:path melod:isodate ;
+        rdfs:label "Date (YYYY-MM-DD)"@en, "Datum (JJJJ-MM-DD)"@de ;
+        sh:datatype  xsd:date ;
+				sh:maxCount  1 ;
+        sh:minCount  1 ;
+			] ;
+		]
+	  [
+			sh:property [
+        sh:name      "Year (YYYY)"@en, "Jahr (JJJJ)"@de ;
+				sh:path melod:year ;
+        sh:pattern "^[0-9]{4}$" ;
+        sh:datatype  xsd:gYear ;
+        rdfs:label "Year (YYYY)"@en, "Jahr (JJJJ)"@de ;
+				sh:maxCount  1 ;
+        sh:minCount  1 ;
+			];
+		]
+	) ;
   sh:targetClass  melod:ExactDate .
 
 
