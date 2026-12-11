@@ -20,7 +20,7 @@ melod:ManuscriptPreselection
   sh:property   [ sh:description "Choose institution..."@en, "Wähle Institution..."@de ;
                   sh:name "Repository"@en, "Fundort"@de ;
                   sh:order 2 ;
-                  sh:minCount 1 ;
+                  sh:minCount 0 ;
                   sh:maxCount 1 ;
                   sh:class melod:InstitutionEntity ;
                   sh:path cidoc:P50_has_current_keeper
@@ -28,7 +28,7 @@ melod:ManuscriptPreselection
   sh:property   [ sh:description "Shelfmark of the source in the repository"@en, "Signatur der Quelle am Fundort"@de ;
                   sh:name "Shelfmark"@en, "Signatur"@de ;
                   sh:order 3 ;
-                  sh:minCount 1 ;
+                  sh:minCount 0 ;
                   sh:maxCount 1 ;
                   sh:path melod:hasShelfmark
                 ] ;
