@@ -4,11 +4,11 @@
 @prefix cidoc: <http://www.cidoc-crm.org/cidoc-crm/> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-# Preselection form shown before a manuscript and its item are created.
+# Preselection form shown before a manifestation and its item are created.
 # Which values the editor reads from it (melod_ui:field), the target class and
-# the title pattern are configured in melod_ui:ManuscriptPreselection in
+# the title pattern are configured in melod_ui:ManifestationPreselection in
 # editor-default.ttl; keep the paths there in step with the paths below.
-melod:ManuscriptPreselection
+melod:ManifestationPreselection
   a               sh:NodeShape, rdfs:Class ;
   sh:property   [ sh:description "Own label of the source, e.g. a letter or number"@en, "Eigene Bezeichnung der Quelle, z.B. Buchstabe oder Nummer"@de ;
                   sh:name "Label"@en, "Bezeichnung"@de ;
@@ -32,4 +32,4 @@ melod:ManuscriptPreselection
                   sh:maxCount 1 ;
                   sh:path melod:hasShelfmark
                 ] ;
-  sh:targetClass  melod:ManuscriptPreselection .
+  sh:targetClass  melod:ManifestationPreselection .

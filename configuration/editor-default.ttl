@@ -144,8 +144,8 @@ melod:PrintItem a melod_ui:EntityVariant ;
 # - melod_ui:allow_existing_linked true: the dialog offers to link an existing entity of the
 #   linked variant (melod_ui:creates_linked_entity) instead of creating a new one. 
 melod_ui:ManuscriptPreselection a melod_ui:Preselection ;
-    melod_ui:shacl_file_location "configuration/manuscript-preselection.shacl" ;
-    melod_ui:target_class melod:ManuscriptPreselection ;
+    melod_ui:shacl_file_location "configuration/manifestation-preselection.shacl" ;
+    melod_ui:target_class melod:ManifestationPreselection ;
     melod_ui:field [ melod_ui:name "label" ; melod_ui:path rdfs:label ] ,
                    [ melod_ui:name "institution" ; melod_ui:path cidoc:P50_has_current_keeper ] ,
                    [ melod_ui:name "shelfmark" ; melod_ui:path melod:hasShelfmark ] ;
@@ -154,8 +154,8 @@ melod_ui:ManuscriptPreselection a melod_ui:Preselection ;
                       melod_ui:paths ( melod:hasSiglum melod:hasAbbreviation ) ] ;
     melod_ui:title_pattern "{label}: {siglum} {shelfmark}" .
 melod_ui:PrintItemPreselection a melod_ui:Preselection ;
-    melod_ui:shacl_file_location "configuration/manuscript-preselection.shacl" ;
-    melod_ui:target_class melod:ManuscriptPreselection ;
+    melod_ui:shacl_file_location "configuration/manifestation-preselection.shacl" ;
+    melod_ui:target_class melod:ManifestationPreselection ;
     melod_ui:allow_existing_linked true ;
     melod_ui:field [ melod_ui:name "label" ; melod_ui:path rdfs:label ] ,
                    [ melod_ui:name "institution" ; melod_ui:path cidoc:P50_has_current_keeper ] ,
