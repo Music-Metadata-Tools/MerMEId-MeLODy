@@ -101,6 +101,14 @@ melod:Expression
                   #sh:pattern      "^https://mei-metadata.org/places/\\d{8}" ;
                   sh:class melod:PlaceEntity ;
                 ] ;
+  sh:property   [ sh:description "Creation history of the expression"@en, "Entstehungsgeschichte der Expression"@de ;
+                  sh:name "History description"@en, "Entstehungsgeschichte"@de ;
+                  sh:minCount 0 ;
+                  sh:group melod:Creation ;
+                  dash:singleLine false ;
+                  sh:datatype  rdf:HTML ;
+                  sh:path melod:hasHistoryDesc
+                ] ;
   sh:property   [ sh:description "Choose historic event..."@en, "Wähle historisches Ereignis..."@de ;
                   sh:name "History of creation"@en, "Historie der Entstehung"@de ;
                   sh:minCount 0 ;

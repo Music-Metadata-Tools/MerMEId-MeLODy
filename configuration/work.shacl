@@ -74,6 +74,7 @@ melod:Work
                   sh:minCount 0 ;
                   sh:group melod:History ;
                   dash:singleLine false ;
+                  sh:datatype  rdf:HTML ;
                   sh:path melod:hasHistoryDesc
                 ] ;
   sh:property   [ sh:description "Choose expression..."@en, "Wähle Expression..."@de ;
