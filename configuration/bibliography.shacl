@@ -76,7 +76,7 @@ melod:Bibliography
                   sh:minCount 0 ;
                   sh:maxCount 1 ;
                   sh:group melod:Publication ;
-                  sh:path schema:inLanguage ;
+                  sh:path melod:inLanguage ;
                   sh:class melod:Language
                 ] ;
   sh:property   [ sh:description "Choose institution..."@en,"Wähle Institution..."@de ;

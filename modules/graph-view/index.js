@@ -17,6 +17,7 @@ const TYPE_COLORS = {
   PerformanceEvent: "#F44336",
   Bibliography: "#3F51B5",
   DataCollection: "#2dc7d8",
+  DataCatalog: "#181aae",
   Incipit: "#4c224f",
 };
 

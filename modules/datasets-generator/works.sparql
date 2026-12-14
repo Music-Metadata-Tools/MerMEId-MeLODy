@@ -19,9 +19,10 @@ construct {
     skos:related ?contributor_iri ;
     skos:related ?work_part_iri ;
     skos:related ?bibliography_iri ;
+    skos:related ?bibliography_item_iri ;
     skos:related ?collection_iri .
 } where {
-  select ?work_iri ?label ?classification ?identifier ?uniform_label ?alternative_label ?other_label ?expression_iri ?contributor_iri ?work_part_iri ?bibliography_iri ?collection_iri where {
+  select ?work_iri ?label ?classification ?identifier ?uniform_label ?alternative_label ?other_label ?expression_iri ?contributor_iri ?work_part_iri ?bibliography_iri ?bibliography_item_iri ?collection_iri where {
     ?work_iri a melod:Work .
     ?work_iri melod:hasTitle ?title_subj .
     ?title_subj melod:hasTitleType terms:MainTitle .
@@ -66,6 +67,10 @@ construct {
     }
     OPTIONAL {
       ?work_iri schema:citation ?bibliography_iri .
+    }
+    OPTIONAL {
+      ?work_iri melod:hasBibliographyList ?bibliography_list .
+      ?bibliography_list schema:citation ?bibliography_item_iri .
     }
     OPTIONAL {
       ?work_iri melod:memberOfDataCollection ?collection_iri .
