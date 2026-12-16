@@ -21,7 +21,7 @@ melod:Bibliography
                   sh:path schema:genre ;
                   sh:class melod:BibliographicGenre ;
                 ] ;
-  sh:property   [ sh:minCount 1 ;
+  sh:property   [ sh:minCount 0 ;
                   sh:maxCount 1 ;
                   sh:path melod:hasAbbreviation ;
                   sh:group melod:Titles ;
