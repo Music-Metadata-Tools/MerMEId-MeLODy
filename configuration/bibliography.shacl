@@ -169,7 +169,10 @@ melod:PublicationEvent
                   sh:path         schema:publishedBy ;
                   #sh:defaultValue "https://mei-metadata.org/persons/" ;
                   #sh:pattern      "^https://mei-metadata.org/persons/\\d{8}" ;
-                  sh:class melod:PersonEntity ;
+                  sh:or (
+                    [ sh:class melod:PersonEntity ; rdfs:label "Person" ]
+                    [ sh:class melod:InstitutionEntity ; rdfs:label "Institution" ]
+                  )
                 ] ;
   sh:property   [ sh:maxCount     1 ;
                   sh:minCount     0 ;
